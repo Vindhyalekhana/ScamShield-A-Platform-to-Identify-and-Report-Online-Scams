@@ -1,15 +1,33 @@
-import hashlib
-import re
-import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
+import hashlib
+import hmac
+import os
 from pathlib import Path
+import re
+import secrets
+import sqlite3
 from urllib.parse import urlparse, urlunparse
 
 from backend.services.audit_chain import GENESIS_HASH, compute_event_hash
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATABASE_PATH = BASE_DIR / "backend" / "scamshield.db"
+DEFAULT_DATABASE_PATH = BASE_DIR / "backend" / "scamshield.db"
+DATABASE_PATH = DEFAULT_DATABASE_PATH
+_EPHEMERAL_SCAN_HMAC_KEY = secrets.token_bytes(32)
+
+
+def _get_scan_hmac_key() -> bytes:
+    """
+    Return the server-side key for scan_activity HMAC-SHA256 fingerprints.
+    Uses SCAMSHIELD_SCAN_HMAC_KEY if configured, otherwise an ephemeral
+    per-process random key so phone/URL fingerprints cannot be enumerated.
+    """
+    configured = os.getenv("SCAMSHIELD_SCAN_HMAC_KEY", "").strip()
+    if configured:
+        return configured.encode("utf-8")
+    return _EPHEMERAL_SCAN_HMAC_KEY
 
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 LONG_DIGITS_RE = re.compile(r"\b\d{6,}\b")
@@ -59,16 +77,61 @@ def sanitize_reason(reason: str) -> str:
     return sanitized
 
 
+def get_database_path() -> str | Path:
+    """
+    Resolve the active SQLite database path.
+    Preserves test monkeypatches on DATABASE_PATH while honoring SCAMSHIELD_DB_PATH.
+    """
+    if DATABASE_PATH != DEFAULT_DATABASE_PATH:
+        return DATABASE_PATH
+
+    env_path = os.getenv("SCAMSHIELD_DB_PATH", "").strip()
+    if env_path:
+        if env_path == ":memory:":
+            return ":memory:"
+        candidate = Path(env_path)
+        return candidate if candidate.is_absolute() else (BASE_DIR / candidate)
+
+    return DATABASE_PATH
+
+
+@contextmanager
 def get_connection():
-    connection = sqlite3.connect(DATABASE_PATH)
+    db_target = get_database_path()
+    is_memory = str(db_target) == ":memory:"
+    if not is_memory:
+        Path(db_target).parent.mkdir(parents=True, exist_ok=True)
+
+    connection = sqlite3.connect(db_target, timeout=5.0)
     connection.row_factory = sqlite3.Row
-    return connection
+    try:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA busy_timeout = 5000")
+        yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
 
 def initialize_database():
-    DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    db_target = get_database_path()
+    is_memory = str(db_target) == ":memory:"
+    if not is_memory:
+        Path(db_target).parent.mkdir(parents=True, exist_ok=True)
 
     with get_connection() as connection:
+        if not is_memory:
+            try:
+                mode_row = connection.execute("PRAGMA journal_mode = WAL").fetchone()
+            except sqlite3.OperationalError as exc:
+                raise RuntimeError("Failed to enable SQLite WAL journal mode.") from exc
+            if not mode_row or str(mode_row[0]).lower() != "wal":
+                raise RuntimeError(
+                    f"Unexpected SQLite journal mode after WAL initialization: {mode_row[0] if mode_row else None}"
+                )
         connection.execute("""
             CREATE TABLE IF NOT EXISTS scam_reports (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -169,6 +232,33 @@ def initialize_database():
             else:
                 prev_hash = row["event_hash"]
 
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS scan_activity (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                input_type TEXT NOT NULL
+                    CHECK(input_type IN ('url', 'phone', 'message')),
+                content_hash TEXT NOT NULL,
+                risk_score INTEGER,
+                risk_level TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_scan_activity_type
+            ON scan_activity(input_type)
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_scan_activity_risk
+            ON scan_activity(risk_level)
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_scan_activity_created
+            ON scan_activity(created_at)
+        """)
+
 
 def create_report(input_type: str, value: str, reason: str):
     normalized_value = normalize_for_hash(input_type, value)
@@ -245,10 +335,13 @@ def get_reports(
     limit: int = 50,
     status: str | None = None,
     input_type: str | None = None,
+    include_rejected: bool = True,
 ):
     clauses = []
     params = []
 
+    if not include_rejected:
+        clauses.append("status != 'REJECTED'")
     if status is not None:
         clauses.append("status = ?")
         params.append(status)
@@ -570,3 +663,103 @@ def update_audit_anchor_status(
             return None
 
     return get_audit_event(event_id)
+
+
+def record_scan_activity(
+    input_type: str,
+    value: str,
+    risk_score: int | None,
+    risk_level: str,
+):
+    """
+    Persist a privacy-preserving scan activity record using a server-side
+    HMAC-SHA256 keyed fingerprint (prevents phone/URL dictionary enumeration;
+    never stores raw messages, phone numbers, or complete URLs).
+    """
+    normalized_value = normalize_for_hash(input_type, value)
+    content_hash = hmac.new(
+        _get_scan_hmac_key(),
+        normalized_value.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    created_at = datetime.now(timezone.utc).isoformat()
+
+    with get_connection() as connection:
+        cursor = connection.execute("""
+            INSERT INTO scan_activity (
+                input_type,
+                content_hash,
+                risk_score,
+                risk_level,
+                created_at
+            )
+            VALUES (?, ?, ?, ?, ?)
+        """, (input_type, content_hash, risk_score, risk_level, created_at))
+        scan_id = cursor.lastrowid
+
+    return {
+        "id": scan_id,
+        "input_type": input_type,
+        "content_hash": content_hash,
+        "risk_score": risk_score,
+        "risk_level": risk_level,
+        "created_at": created_at,
+    }
+
+
+def get_scan_statistics():
+    """Return aggregate scan activity counts using SQLite queries (no PII)."""
+    with get_connection() as connection:
+        type_rows = connection.execute("""
+            SELECT input_type, COUNT(*) AS total
+            FROM scan_activity
+            GROUP BY input_type
+        """).fetchall()
+
+        risk_rows = connection.execute("""
+            SELECT risk_level, COUNT(*) AS total
+            FROM scan_activity
+            GROUP BY risk_level
+        """).fetchall()
+
+        date_rows = connection.execute("""
+            SELECT substr(created_at, 1, 10) AS scan_date, COUNT(*) AS total
+            FROM scan_activity
+            GROUP BY scan_date
+            ORDER BY scan_date ASC
+        """).fetchall()
+
+    by_type = {"url": 0, "phone": 0, "message": 0}
+    for row in type_rows:
+        if row["input_type"] in by_type:
+            by_type[row["input_type"]] = row["total"]
+
+    by_risk_level = {}
+    for row in risk_rows:
+        by_risk_level[row["risk_level"]] = row["total"]
+
+    by_date = [
+        {"date": row["scan_date"], "count": row["total"]}
+        for row in date_rows
+        if row["scan_date"]
+    ]
+
+    return {
+        "total_scans": sum(by_type.values()),
+        "by_type": by_type,
+        "by_risk_level": by_risk_level,
+        "by_date": by_date,
+    }
+
+
+def get_recent_scans(limit: int = 20):
+    """Return recent scan metadata without exposing raw user inputs."""
+    with get_connection() as connection:
+        rows = connection.execute("""
+            SELECT id, input_type, content_hash, risk_score, risk_level, created_at
+            FROM scan_activity
+            ORDER BY id DESC
+            LIMIT ?
+        """, (limit,)).fetchall()
+
+    return [dict(row) for row in rows]

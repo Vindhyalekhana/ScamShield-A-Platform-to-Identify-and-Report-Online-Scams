@@ -18,6 +18,9 @@ from backend.database import (
     get_reputation,
     get_report_statistics,
     get_public_statistics,
+    get_scan_statistics,
+    get_recent_scans,
+    record_scan_activity,
     get_moderation_audit_logs,
     get_moderation_audit_logs_ordered,
     update_report_status
@@ -85,6 +88,59 @@ app.add_middleware(
 )
 
 
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self' https://cdn.jsdelivr.net; "
+    "style-src 'self' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com; "
+    "img-src 'self' data:; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'"
+)
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+    return response
+
+
+def _is_authenticated_admin(request: Request, x_admin_token: str) -> bool:
+    if not x_admin_token:
+        return False
+    if not ADMIN_TOKEN:
+        return False
+    check_admin_auth_limit(request)
+    if secrets.compare_digest(x_admin_token, ADMIN_TOKEN):
+        return True
+    record_admin_auth_failure(request)
+    raise HTTPException(
+        status_code=401,
+        detail="Invalid admin credentials."
+    )
+
+
+def _sanitize_public_report(report: dict) -> dict:
+    """
+    Public visibility policy:
+    - CONFIRMED reports: publicly visible.
+    - PENDING reports: target_value and reason redacted until moderated.
+    - REJECTED reports: excluded from public endpoints.
+    """
+    if report.get("status") == "CONFIRMED":
+        return report
+    sanitized = dict(report)
+    sanitized["target_value"] = None
+    sanitized["reason"] = "Pending moderation review"
+    return sanitized
+
+
 class AnalysisRequest(BaseModel):
     input_type: Literal["url", "message", "phone"]
     value: str = Field(min_length=1, max_length=5000)
@@ -119,6 +175,18 @@ def analyze(request: AnalysisRequest):
         request.input_type,
         request.value
     )
+
+    if result.get("valid"):
+        try:
+            record_scan_activity(
+                input_type=request.input_type,
+                value=request.value,
+                risk_score=result.get("risk_score"),
+                risk_level=result.get("risk_level", "UNKNOWN"),
+            )
+        except Exception:
+            # Scan persistence must not break detection or leak internal DB details.
+            pass
 
     return result
 
@@ -161,13 +229,40 @@ def public_statistics():
     return get_public_statistics()
 
 
+@app.get("/api/statistics/scans")
+def scan_statistics():
+    return get_scan_statistics()
+
+
+@app.get("/api/scans/recent")
+def recent_scans(limit: int = Query(default=20, ge=1, le=50)):
+    scans = get_recent_scans(limit=limit)
+    return {
+        "total": len(scans),
+        "scans": scans,
+    }
+
+
 @app.get("/api/reports")
 def list_reports(
+    request: Request,
     limit: int = Query(default=50, ge=1, le=100),
     status: Literal["PENDING", "CONFIRMED", "REJECTED"] | None = Query(default=None),
     input_type: Literal["url", "phone", "message"] | None = Query(default=None),
+    x_admin_token: str = Header(default=""),
 ):
-    reports = get_reports(limit=limit, status=status, input_type=input_type)
+    is_admin = _is_authenticated_admin(request, x_admin_token)
+    if not is_admin and status == "REJECTED":
+        return {"total": 0, "reports": []}
+
+    reports = get_reports(
+        limit=limit,
+        status=status,
+        input_type=input_type,
+        include_rejected=is_admin,
+    )
+    if not is_admin:
+        reports = [_sanitize_public_report(report) for report in reports]
 
     return {
         "total": len(reports),
@@ -176,17 +271,40 @@ def list_reports(
 
 
 @app.get("/api/reports/{report_id}")
-def retrieve_report(report_id: int):
-
+def retrieve_report(
+    report_id: int,
+    request: Request,
+    x_admin_token: str = Header(default=""),
+):
+    is_admin = _is_authenticated_admin(request, x_admin_token)
     report = get_report(report_id)
 
-    if not report:
+    if not report or (not is_admin and report.get("status") == "REJECTED"):
         raise HTTPException(
             status_code=404,
             detail="Report not found."
         )
 
-    return report
+    return report if is_admin else _sanitize_public_report(report)
+
+
+@app.get("/api/admin/reports")
+def admin_list_reports(
+    limit: int = Query(default=100, ge=1, le=100),
+    status: Literal["PENDING", "CONFIRMED", "REJECTED"] | None = Query(default=None),
+    input_type: Literal["url", "phone", "message"] | None = Query(default=None),
+    authenticated: bool = Depends(verify_admin),
+):
+    reports = get_reports(
+        limit=limit,
+        status=status,
+        input_type=input_type,
+        include_rejected=True,
+    )
+    return {
+        "total": len(reports),
+        "reports": reports,
+    }
 
 
 @app.get("/api/reputation/{input_type}")

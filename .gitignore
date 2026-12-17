@@ -4,5 +4,10 @@ __pycache__/
 *.pyc
 .pytest_cache/
 backend/scamshield.db
+backend/scamshield.db-shm
+backend/scamshield.db-wal
+*.db
+*.db-shm
+*.db-wal
 blockchain/out/
 cache/
