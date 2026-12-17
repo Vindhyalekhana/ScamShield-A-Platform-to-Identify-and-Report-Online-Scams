@@ -445,6 +445,26 @@ form .primary-button {
     background: #fff5df;
 }
 
+.status-ANCHORED {
+    color: var(--green);
+    background: #e7f7ef;
+}
+
+.status-FAILED {
+    color: var(--red);
+    background: #fff0f1;
+}
+
+.hash-cell {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 11px;
+}
+
+.anchor-button {
+    background: var(--blue-light);
+    color: var(--blue);
+}
+
 .table-wrapper {
     overflow-x: auto;
 }

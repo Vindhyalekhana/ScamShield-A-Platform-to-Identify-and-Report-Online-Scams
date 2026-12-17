@@ -295,6 +295,35 @@
                     </div>
                 </div>
 
+                <div class="admin-toolbar">
+                    <div>
+                        <h3>Moderation audit log</h3>
+                        <p class="muted" id="audit-verification-summary">Chain integrity not verified yet.</p>
+                    </div>
+                    <button class="primary-button" id="verify-audit-chain">Verify integrity</button>
+                </div>
+
+                <div class="content-card">
+                    <div class="table-wrapper">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Event ID</th>
+                                    <th>Report</th>
+                                    <th>Action</th>
+                                    <th>Event Hash</th>
+                                    <th>Anchor</th>
+                                    <th>Tx Hash</th>
+                                    <th>Control</th>
+                                </tr>
+                            </thead>
+                            <tbody id="admin-audit-logs">
+                                <tr><td colspan="7" class="empty-state">Loading audit logs...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
             </div>
 
         </section>

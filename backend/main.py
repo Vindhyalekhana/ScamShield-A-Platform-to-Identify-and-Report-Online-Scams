@@ -18,11 +18,14 @@ from backend.database import (
     get_reputation,
     get_report_statistics,
     get_moderation_audit_logs,
+    get_moderation_audit_logs_ordered,
     update_report_status
 )
 
 from backend.detection.risk_engine import analyze_input
 from backend.rate_limiter import limit_analyze, limit_report
+from backend.services.audit_chain import verify_audit_chain
+from backend.services.blockchain_service import anchor_audit_event
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -231,10 +234,33 @@ def admin_audit_logs(
     authenticated: bool = Depends(verify_admin)
 ):
     logs = get_moderation_audit_logs(limit)
+    verification = verify_audit_chain(get_moderation_audit_logs_ordered())
     return {
         "total": len(logs),
-        "audit_logs": logs
+        "audit_logs": logs,
+        "chain_verification": verification,
     }
+
+
+@app.post("/api/admin/audit-logs/verify")
+def verify_admin_audit_logs(
+    authenticated: bool = Depends(verify_admin)
+):
+    return verify_audit_chain(get_moderation_audit_logs_ordered())
+
+
+@app.post("/api/admin/audit-logs/{event_id}/anchor")
+def anchor_admin_audit_log(
+    event_id: int,
+    authenticated: bool = Depends(verify_admin)
+):
+    result = anchor_audit_event(event_id)
+    if result.get("status") == "NOT_FOUND":
+        raise HTTPException(
+            status_code=404,
+            detail="Audit event not found."
+        )
+    return result
 
 
 if FRONTEND_DIR.exists():

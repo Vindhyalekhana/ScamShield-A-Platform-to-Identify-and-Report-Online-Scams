@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse, urlunparse
 
+from backend.services.audit_chain import GENESIS_HASH, compute_event_hash
+
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATABASE_PATH = BASE_DIR / "backend" / "scamshield.db"
@@ -108,9 +110,55 @@ def initialize_database():
                 action TEXT NOT NULL
                     CHECK(action IN ('CONFIRMED', 'REJECTED')),
                 created_at TEXT NOT NULL,
+                previous_hash TEXT NOT NULL DEFAULT '',
+                event_hash TEXT NOT NULL DEFAULT '',
+                anchor_status TEXT NOT NULL DEFAULT 'PENDING'
+                    CHECK(anchor_status IN ('PENDING', 'ANCHORED', 'FAILED')),
+                tx_hash TEXT,
+                anchored_at TEXT,
                 FOREIGN KEY (report_id) REFERENCES scam_reports(id)
             )
         """)
+
+        existing_cols = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(moderation_audit_log)").fetchall()
+        }
+        migrations = {
+            "previous_hash": "ALTER TABLE moderation_audit_log ADD COLUMN previous_hash TEXT NOT NULL DEFAULT ''",
+            "event_hash": "ALTER TABLE moderation_audit_log ADD COLUMN event_hash TEXT NOT NULL DEFAULT ''",
+            "anchor_status": "ALTER TABLE moderation_audit_log ADD COLUMN anchor_status TEXT NOT NULL DEFAULT 'PENDING'",
+            "tx_hash": "ALTER TABLE moderation_audit_log ADD COLUMN tx_hash TEXT",
+            "anchored_at": "ALTER TABLE moderation_audit_log ADD COLUMN anchored_at TEXT",
+        }
+        for col, ddl in migrations.items():
+            if col not in existing_cols:
+                connection.execute(ddl)
+
+        # Backfill any legacy audit rows that lack a hash chain link.
+        legacy_rows = connection.execute("""
+            SELECT id, report_id, action, created_at, previous_hash, event_hash
+            FROM moderation_audit_log
+            ORDER BY id ASC
+        """).fetchall()
+        prev_hash = GENESIS_HASH
+        for row in legacy_rows:
+            if not row["event_hash"]:
+                computed = compute_event_hash(
+                    event_id=row["id"],
+                    report_id=row["report_id"],
+                    action=row["action"],
+                    timestamp=row["created_at"],
+                    previous_hash=prev_hash,
+                )
+                connection.execute("""
+                    UPDATE moderation_audit_log
+                    SET previous_hash = ?, event_hash = ?
+                    WHERE id = ?
+                """, (prev_hash, computed, row["id"]))
+                prev_hash = computed
+            else:
+                prev_hash = row["event_hash"]
 
 
 def create_report(input_type: str, value: str, reason: str):
@@ -248,6 +296,7 @@ def update_report_status(report_id: int, status: str):
     audit_timestamp = datetime.now(timezone.utc).isoformat()
 
     with get_connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
         cursor = connection.execute("""
             UPDATE scam_reports
             SET status = ?
@@ -257,10 +306,34 @@ def update_report_status(report_id: int, status: str):
         if cursor.rowcount == 0:
             return None
 
+        prev_row = connection.execute("""
+            SELECT event_hash
+            FROM moderation_audit_log
+            ORDER BY id DESC
+            LIMIT 1
+        """).fetchone()
+        previous_hash = prev_row["event_hash"] if prev_row and prev_row["event_hash"] else GENESIS_HASH
+
+        audit_cursor = connection.execute("""
+            INSERT INTO moderation_audit_log (
+                report_id, action, created_at, previous_hash, event_hash, anchor_status
+            )
+            VALUES (?, ?, ?, ?, '', 'PENDING')
+        """, (report_id, status, audit_timestamp, previous_hash))
+
+        event_id = audit_cursor.lastrowid
+        event_hash = compute_event_hash(
+            event_id=event_id,
+            report_id=report_id,
+            action=status,
+            timestamp=audit_timestamp,
+            previous_hash=previous_hash,
+        )
         connection.execute("""
-            INSERT INTO moderation_audit_log (report_id, action, created_at)
-            VALUES (?, ?, ?)
-        """, (report_id, status, audit_timestamp))
+            UPDATE moderation_audit_log
+            SET event_hash = ?
+            WHERE id = ?
+        """, (event_hash, event_id))
 
     return get_report(report_id)
 
@@ -293,10 +366,59 @@ def get_report_statistics():
 def get_moderation_audit_logs(limit: int = 100):
     with get_connection() as connection:
         rows = connection.execute("""
-            SELECT id, report_id, action, created_at
+            SELECT id, report_id, action, created_at,
+                   previous_hash, event_hash, anchor_status, tx_hash, anchored_at
             FROM moderation_audit_log
             ORDER BY id DESC
             LIMIT ?
         """, (limit,)).fetchall()
 
     return [dict(row) for row in rows]
+
+
+def get_moderation_audit_logs_ordered():
+    with get_connection() as connection:
+        rows = connection.execute("""
+            SELECT id, report_id, action, created_at,
+                   previous_hash, event_hash, anchor_status, tx_hash, anchored_at
+            FROM moderation_audit_log
+            ORDER BY id ASC
+        """).fetchall()
+
+    return [dict(row) for row in rows]
+
+
+def get_audit_event(event_id: int):
+    with get_connection() as connection:
+        row = connection.execute("""
+            SELECT id, report_id, action, created_at,
+                   previous_hash, event_hash, anchor_status, tx_hash, anchored_at
+            FROM moderation_audit_log
+            WHERE id = ?
+        """, (event_id,)).fetchone()
+
+    return dict(row) if row else None
+
+
+def update_audit_anchor_status(
+    event_id: int,
+    anchor_status: str,
+    tx_hash: str | None = None,
+    anchored_at: str | None = None,
+):
+    if anchor_status not in {"PENDING", "ANCHORED", "FAILED"}:
+        raise ValueError("Invalid anchor status.")
+
+    with get_connection() as connection:
+        cursor = connection.execute("""
+            UPDATE moderation_audit_log
+            SET anchor_status = ?,
+                tx_hash = COALESCE(?, tx_hash),
+                anchored_at = COALESCE(?, anchored_at)
+            WHERE id = ?
+        """, (anchor_status, tx_hash, anchored_at, event_id))
+
+        if cursor.rowcount == 0:
+            return None
+
+    return get_audit_event(event_id)

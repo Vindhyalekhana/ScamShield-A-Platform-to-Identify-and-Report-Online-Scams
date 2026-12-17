@@ -114,7 +114,10 @@ function navigate(sectionId) {
 
     if (sectionId === "dashboard") loadDashboard();
     if (sectionId === "reports") loadReports();
-    if (sectionId === "admin" && adminToken) loadAdminReports();
+    if (sectionId === "admin" && adminToken) {
+        loadAdminReports();
+        loadAdminAuditLogs();
+    }
 }
 
 
@@ -379,7 +382,10 @@ $("#admin-login-form").addEventListener("submit", async event => {
         $("#admin-token").value = "";
 
         showToast("Administrator authenticated.");
-        await loadAdminReports();
+        await Promise.all([
+            loadAdminReports(),
+            loadAdminAuditLogs()
+        ]);
 
     } catch (error) {
         adminToken = null;
@@ -473,6 +479,7 @@ async function moderateReport(reportId, status) {
 
         await Promise.all([
             loadAdminReports(),
+            loadAdminAuditLogs(),
             loadDashboard()
         ]);
 
@@ -491,6 +498,114 @@ $("#admin-logout").addEventListener("click", () => {
     showToast("Administrator logged out.");
 
     loadDashboard();
+});
+
+
+async function loadAdminAuditLogs() {
+    if (!adminToken) return;
+
+    try {
+        const data = await apiRequest("/api/admin/audit-logs?limit=100", {
+            headers: { "X-Admin-Token": adminToken }
+        });
+        const tbody = $("#admin-audit-logs");
+        const logs = data.audit_logs || [];
+        const verification = data.chain_verification;
+
+        if (verification) {
+            $("#audit-verification-summary").textContent = verification.valid
+                ? `Verified (${verification.checked_events} event(s)): ${verification.reason}`
+                : `Integrity failure at event #${verification.broken_at_event_id}: ${verification.reason}`;
+        }
+
+        if (!logs.length) {
+            showEmpty(tbody, "No moderation audit events recorded.", 7);
+            return;
+        }
+
+        const rows = logs.map(entry => {
+            const row = document.createElement("tr");
+
+            row.appendChild(makeCell(`#${entry.id}`));
+            row.appendChild(makeCell(`#${entry.report_id}`));
+            row.appendChild(makeCell(entry.action));
+
+            const hashCell = makeCell(
+                entry.event_hash ? `${entry.event_hash.slice(0, 14)}...` : "—"
+            );
+            hashCell.className = "hash-cell";
+            hashCell.title = entry.event_hash || "";
+            row.appendChild(hashCell);
+
+            const anchorCell = makeCell("");
+            anchorCell.appendChild(makeStatus(entry.anchor_status || "PENDING"));
+            row.appendChild(anchorCell);
+
+            const txCell = makeCell(
+                entry.tx_hash ? `${entry.tx_hash.slice(0, 14)}...` : "—"
+            );
+            txCell.className = "hash-cell";
+            txCell.title = entry.tx_hash || "";
+            row.appendChild(txCell);
+
+            const controlCell = document.createElement("td");
+            const actions = document.createElement("div");
+            actions.className = "admin-actions";
+
+            const anchorButton = document.createElement("button");
+            anchorButton.className = "anchor-button";
+            anchorButton.textContent = entry.anchor_status === "ANCHORED" ? "Anchored" : "Anchor";
+            anchorButton.disabled = entry.anchor_status === "ANCHORED";
+            anchorButton.addEventListener("click", () => anchorAuditEvent(entry.id));
+
+            actions.appendChild(anchorButton);
+            controlCell.appendChild(actions);
+            row.appendChild(controlCell);
+
+            return row;
+        });
+
+        tbody.replaceChildren(...rows);
+    } catch (error) {
+        showToast(error.message);
+    }
+}
+
+
+async function anchorAuditEvent(eventId) {
+    if (!adminToken) return;
+
+    try {
+        const result = await apiRequest(`/api/admin/audit-logs/${eventId}/anchor`, {
+            method: "POST",
+            headers: { "X-Admin-Token": adminToken }
+        });
+
+        showToast(result.message || `Anchor status: ${result.status}`);
+        await loadAdminAuditLogs();
+    } catch (error) {
+        showToast(error.message);
+    }
+}
+
+
+$("#verify-audit-chain").addEventListener("click", async () => {
+    if (!adminToken) return;
+
+    try {
+        const verification = await apiRequest("/api/admin/audit-logs/verify", {
+            method: "POST",
+            headers: { "X-Admin-Token": adminToken }
+        });
+
+        $("#audit-verification-summary").textContent = verification.valid
+            ? `Verified (${verification.checked_events} event(s)): ${verification.reason}`
+            : `Integrity failure at event #${verification.broken_at_event_id}: ${verification.reason}`;
+
+        showToast(verification.valid ? "Audit chain verified." : "Audit chain verification failed.");
+    } catch (error) {
+        showToast(error.message);
+    }
 });
 
 
