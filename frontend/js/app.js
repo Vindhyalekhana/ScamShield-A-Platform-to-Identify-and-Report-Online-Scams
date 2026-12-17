@@ -4,6 +4,25 @@ const $ = (selector) => document.querySelector(selector);
 
 let adminToken = null;
 let toastTimer = null;
+const chartInstances = {};
+
+const SCANNER_CONFIG = {
+    url: {
+        label: "Website URL to inspect",
+        placeholder: "https://example.com or http://192.168.1.10/login/verify",
+        button: "Analyse URL"
+    },
+    message: {
+        label: "Suspicious message text to inspect",
+        placeholder: "Paste SMS, email, or chat message content...",
+        button: "Analyse Message"
+    },
+    phone: {
+        label: "Phone number to validate",
+        placeholder: "+919876543210 or +1 (415) 555-0199",
+        button: "Check Phone Number"
+    }
+};
 
 
 function showToast(message) {
@@ -18,14 +37,15 @@ function showToast(message) {
 
 async function apiRequest(path, options = {}) {
     const response = await fetch(`${API}${path}`, options);
-
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
-        const detail = typeof data.detail === "string"
-            ? data.detail
-            : "Request failed.";
-
+        let detail = "Request failed.";
+        if (typeof data.detail === "string") {
+            detail = data.detail;
+        } else if (Array.isArray(data.detail) && data.detail[0]?.msg) {
+            detail = data.detail[0].msg;
+        }
         throw new Error(detail);
     }
 
@@ -80,12 +100,21 @@ function showEmpty(tbody, message, colspan) {
 
 function formatDate(value) {
     if (!value) return "—";
-
     const date = new Date(value);
-
     if (Number.isNaN(date.getTime())) return value;
-
     return date.toLocaleDateString();
+}
+
+
+function updateAdminHeaderState() {
+    const badge = $("#header-admin-pill");
+    if (adminToken) {
+        badge.textContent = "Admin: Authenticated";
+        badge.classList.add("unlocked");
+    } else {
+        badge.textContent = "Admin: Locked";
+        badge.classList.remove("unlocked");
+    }
 }
 
 
@@ -103,17 +132,13 @@ function navigate(sectionId) {
         );
     });
 
-    const titles = {
-        dashboard: "Dashboard",
-        analyzer: "Threat Analyzer",
-        reports: "Community Reports",
-        admin: "Admin Panel"
-    };
-
-    $("#page-title").textContent = titles[sectionId] || "ScamShield";
+    $("#top-nav").classList.remove("open");
+    $("#mobile-menu-toggle").setAttribute("aria-expanded", "false");
 
     if (sectionId === "dashboard") loadDashboard();
     if (sectionId === "reports") loadReports();
+    if (sectionId === "intelligence") loadThreatIntelligence();
+    if (sectionId === "blockchain") loadBlockchainPage();
     if (sectionId === "admin" && adminToken) {
         loadAdminReports();
         loadAdminAuditLogs();
@@ -125,62 +150,339 @@ document.querySelectorAll(".nav-item").forEach(button => {
     button.addEventListener("click", () => navigate(button.dataset.section));
 });
 
-document.querySelectorAll("[data-go]").forEach(button => {
-    button.addEventListener("click", () => navigate(button.dataset.go));
+document.querySelectorAll("[data-go]").forEach(element => {
+    element.addEventListener("click", () => navigate(element.dataset.go));
 });
+
+$("#mobile-menu-toggle").addEventListener("click", () => {
+    const nav = $("#top-nav");
+    const isOpen = nav.classList.toggle("open");
+    $("#mobile-menu-toggle").setAttribute("aria-expanded", String(isOpen));
+});
+
+
+// CHARTS
+
+function renderChart(canvasId, fallbackId, config, fallbackText) {
+    const canvas = $(`#${canvasId}`);
+    const fallback = $(`#${fallbackId}`);
+
+    if (typeof window.Chart !== "function") {
+        canvas.classList.add("hidden");
+        fallback.textContent = fallbackText;
+        fallback.classList.remove("hidden");
+        return;
+    }
+
+    canvas.classList.remove("hidden");
+    fallback.classList.add("hidden");
+
+    if (chartInstances[canvasId]) {
+        chartInstances[canvasId].destroy();
+    }
+
+    chartInstances[canvasId] = new window.Chart(canvas.getContext("2d"), config);
+}
+
+
+function renderDashboardCharts(reports, statusCounts) {
+    renderChart(
+        "status-chart",
+        "status-chart-fallback",
+        {
+            type: "doughnut",
+            data: {
+                labels: ["Confirmed", "Pending", "Rejected"],
+                datasets: [{
+                    data: [statusCounts.CONFIRMED, statusCounts.PENDING, statusCounts.REJECTED],
+                    backgroundColor: ["#159C9A", "#EAB308", "#DC2626"],
+                    borderWidth: 0
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { position: "bottom" } }
+            }
+        },
+        `Confirmed: ${statusCounts.CONFIRMED} | Pending: ${statusCounts.PENDING} | Rejected: ${statusCounts.REJECTED}`
+    );
+
+    const typeCounts = { url: 0, phone: 0, message: 0 };
+    const dateCounts = {};
+
+    reports.forEach(report => {
+        if (Object.prototype.hasOwnProperty.call(typeCounts, report.input_type)) {
+            typeCounts[report.input_type] += 1;
+        }
+        const day = (report.created_at || "").slice(0, 10);
+        if (day) {
+            dateCounts[day] = (dateCounts[day] || 0) + 1;
+        }
+    });
+
+    renderChart(
+        "type-chart",
+        "type-chart-fallback",
+        {
+            type: "doughnut",
+            data: {
+                labels: ["URL", "Phone", "Message"],
+                datasets: [{
+                    data: [typeCounts.url, typeCounts.phone, typeCounts.message],
+                    backgroundColor: ["#193B65", "#159C9A", "#68778A"],
+                    borderWidth: 0
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { position: "bottom" } }
+            }
+        },
+        `URL: ${typeCounts.url} | Phone: ${typeCounts.phone} | Message: ${typeCounts.message}`
+    );
+
+    const sortedDates = Object.keys(dateCounts).sort();
+    const dateValues = sortedDates.map(day => dateCounts[day]);
+
+    renderChart(
+        "trend-chart",
+        "trend-chart-fallback",
+        {
+            type: "bar",
+            data: {
+                labels: sortedDates.length ? sortedDates : ["No reports"],
+                datasets: [{
+                    label: "Reports",
+                    data: dateValues.length ? dateValues : [0],
+                    backgroundColor: "#193B65",
+                    borderRadius: 6
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+            }
+        },
+        sortedDates.length
+            ? sortedDates.map((d, i) => `${d}: ${dateValues[i]}`).join(" | ")
+            : "No reporting trend data yet."
+    );
+}
+
+
+function renderTopTargets(listId, reports, targetType) {
+    const list = $(`#${listId}`);
+    const counts = new Map();
+
+    reports
+        .filter(report => report.input_type === targetType && report.target_value)
+        .forEach(report => {
+            counts.set(report.target_value, (counts.get(report.target_value) || 0) + 1);
+        });
+
+    const sorted = Array.from(counts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5);
+
+    if (!sorted.length) {
+        const empty = document.createElement("li");
+        empty.className = "empty-item";
+        empty.textContent = `No ${targetType} reports yet.`;
+        list.replaceChildren(empty);
+        return;
+    }
+
+    const items = sorted.map(([target, count]) => {
+        const li = document.createElement("li");
+        li.className = "indicator-item";
+
+        const label = document.createElement("span");
+        label.className = "indicator-target";
+        label.textContent = target;
+
+        const badge = document.createElement("span");
+        badge.className = "indicator-count";
+        badge.textContent = `${count} report${count === 1 ? "" : "s"}`;
+
+        li.append(label, badge);
+        return li;
+    });
+
+    list.replaceChildren(...items);
+}
+
+
+function renderRecentInvestigations(reports) {
+    const container = $("#recent-investigations");
+    const recent = reports.slice(0, 5);
+
+    if (!recent.length) {
+        const empty = document.createElement("p");
+        empty.className = "empty-state";
+        empty.textContent = "No reports submitted yet.";
+        container.replaceChildren(empty);
+        return;
+    }
+
+    const cards = recent.map(report => {
+        const item = document.createElement("div");
+        item.className = "investigation-item";
+
+        const top = document.createElement("div");
+        top.className = "investigation-top";
+
+        const idSpan = document.createElement("span");
+        idSpan.className = "investigation-id";
+        idSpan.textContent = `#${report.id} · ${report.input_type.toUpperCase()}`;
+
+        top.append(idSpan, makeStatus(report.status));
+
+        const target = document.createElement("div");
+        target.className = "investigation-target";
+        target.textContent = report.target_value || "Message (SHA-256 protected)";
+
+        const bottom = document.createElement("div");
+        bottom.className = "investigation-bottom";
+
+        const dateSpan = document.createElement("span");
+        dateSpan.textContent = formatDate(report.created_at);
+
+        const viewBtn = document.createElement("button");
+        viewBtn.type = "button";
+        viewBtn.className = "text-button";
+        viewBtn.textContent = "View details";
+        viewBtn.addEventListener("click", () => openReportDetail(report.id));
+
+        bottom.append(dateSpan, viewBtn);
+        item.append(top, target, bottom);
+        return item;
+    });
+
+    container.replaceChildren(...cards);
+}
 
 
 // DASHBOARD
 
 async function loadDashboard() {
     try {
-        const [reportsData, statistics] = await Promise.all([
-            apiRequest("/api/reports?limit=5"),
+        const [reportsData, statistics, auditData] = await Promise.all([
+            apiRequest("/api/reports?limit=100"),
             adminToken
                 ? apiRequest("/api/admin/statistics", {
+                    headers: { "X-Admin-Token": adminToken }
+                })
+                : Promise.resolve(null),
+            adminToken
+                ? apiRequest("/api/admin/audit-logs?limit=100", {
                     headers: { "X-Admin-Token": adminToken }
                 })
                 : Promise.resolve(null)
         ]);
 
         const reports = reportsData.reports || [];
+        const derivedCounts = { PENDING: 0, CONFIRMED: 0, REJECTED: 0 };
+        reports.forEach(report => {
+            if (Object.prototype.hasOwnProperty.call(derivedCounts, report.status)) {
+                derivedCounts[report.status] += 1;
+            }
+        });
+
+        const activeCounts = statistics
+            ? {
+                PENDING: statistics.pending_reports,
+                CONFIRMED: statistics.confirmed_reports,
+                REJECTED: statistics.rejected_reports
+            }
+            : derivedCounts;
 
         if (statistics) {
             $("#stat-total").textContent = statistics.total_reports;
-            $("#stat-pending").textContent = statistics.pending_reports;
-            $("#stat-confirmed").textContent = statistics.confirmed_reports;
-            $("#stat-rejected").textContent = statistics.rejected_reports;
+            $("#stat-total-meta").textContent = "Exact database total (admin)";
         } else {
-            $("#stat-total").textContent = reportsData.total;
-            $("#stat-pending").textContent = "—";
-            $("#stat-confirmed").textContent = "—";
-            $("#stat-rejected").textContent = "—";
+            $("#stat-total").textContent = reports.length;
+            $("#stat-total-meta").textContent = "Latest 100 public reports";
         }
 
-        const tbody = $("#dashboard-reports");
+        $("#stat-confirmed").textContent = activeCounts.CONFIRMED;
+        $("#stat-pending").textContent = activeCounts.PENDING;
 
-        if (!reports.length) {
-            showEmpty(tbody, "No reports submitted yet.", 5);
-            return;
+        const bcContainer = $("#dashboard-blockchain-activity");
+        if (auditData) {
+            const logs = auditData.audit_logs || [];
+            const anchoredCount = logs.filter(e => e.anchor_status === "ANCHORED").length;
+            $("#stat-anchored").textContent = anchoredCount;
+            $("#stat-anchored-meta").textContent = `Out of ${logs.length} audit event(s)`;
+
+            if (!logs.length) {
+                const empty = document.createElement("p");
+                empty.className = "empty-state";
+                empty.textContent = "No moderation audit events yet.";
+                bcContainer.replaceChildren(empty);
+            } else {
+                const items = logs.slice(0, 4).map(entry => {
+                    const row = document.createElement("div");
+                    row.className = "indicator-item";
+
+                    const label = document.createElement("span");
+                    label.className = "indicator-target";
+                    label.textContent = `Event #${entry.id} (${entry.action})`;
+
+                    row.append(label, makeStatus(entry.anchor_status || "PENDING"));
+                    return row;
+                });
+                const list = document.createElement("div");
+                list.className = "indicator-list";
+                list.append(...items);
+                bcContainer.replaceChildren(list);
+            }
+        } else {
+            $("#stat-anchored").textContent = "—";
+            $("#stat-anchored-meta").textContent = "Authenticate as admin to load";
+            const msg = document.createElement("p");
+            msg.className = "empty-state";
+            msg.textContent = "Authenticate in Admin Panel to inspect live audit anchors.";
+            bcContainer.replaceChildren(msg);
         }
 
-        const rows = reports.map(report => makeRow([
-            `#${report.id}`,
-            report.input_type.toUpperCase(),
-            report.target_value || "Message (hash protected)",
-            makeStatus(report.status),
-            formatDate(report.created_at)
-        ]));
-
-        tbody.replaceChildren(...rows);
-
+        renderDashboardCharts(reports, activeCounts);
+        renderTopTargets("top-urls-list", reports, "url");
+        renderTopTargets("top-phones-list", reports, "phone");
+        renderRecentInvestigations(reports);
     } catch (error) {
         showToast(error.message);
     }
 }
 
 
-// ANALYZER
+// THREAT ANALYZER
+
+document.querySelectorAll(".scanner-tab").forEach(tab => {
+    tab.addEventListener("click", () => {
+        const mode = tab.dataset.scanner;
+        document.querySelectorAll(".scanner-tab").forEach(btn => {
+            const active = btn === tab;
+            btn.classList.toggle("active", active);
+            btn.setAttribute("aria-selected", String(active));
+        });
+
+        $("#input-type").value = mode;
+        $("#analyze-label").textContent = SCANNER_CONFIG[mode].label;
+        $("#analyze-value").placeholder = SCANNER_CONFIG[mode].placeholder;
+        $("#analyze-button").textContent = SCANNER_CONFIG[mode].button;
+        $("#analyze-error").classList.add("hidden");
+    });
+});
+
+$("#analyze-clear").addEventListener("click", () => {
+    $("#analyze-value").value = "";
+    $("#analyze-error").classList.add("hidden");
+    $("#analysis-result").classList.add("hidden");
+});
 
 $("#analyze-form").addEventListener("submit", async event => {
     event.preventDefault();
@@ -188,9 +490,15 @@ $("#analyze-form").addEventListener("submit", async event => {
     const button = $("#analyze-button");
     const inputType = $("#input-type").value;
     const value = $("#analyze-value").value.trim();
+    const errorEl = $("#analyze-error");
 
-    if (!value) return showToast("Enter content to analyse.");
+    if (!value) {
+        errorEl.textContent = "Please enter a value to analyse.";
+        errorEl.classList.remove("hidden");
+        return;
+    }
 
+    errorEl.classList.add("hidden");
     button.disabled = true;
     button.textContent = "Analysing...";
 
@@ -198,21 +506,26 @@ $("#analyze-form").addEventListener("submit", async event => {
         const result = await apiRequest("/api/analyze", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                input_type: inputType,
-                value
-            })
+            body: JSON.stringify({ input_type: inputType, value })
         });
+
+        let reputation = null;
+        if (result.valid) {
+            reputation = await apiRequest(
+                `/api/reputation/${encodeURIComponent(inputType)}?value=${encodeURIComponent(value)}`
+            ).catch(() => null);
+        }
 
         const container = $("#analysis-result");
         container.classList.remove("hidden");
 
         $("#result-level").textContent = result.risk_level;
+        const badge = $("#result-risk-badge");
+        badge.className = `risk-pill risk-${result.risk_level}`;
+        badge.textContent = result.risk_level;
 
         $("#result-score").textContent =
-            result.risk_score === null
-                ? "N/A"
-                : `${result.risk_score}/100`;
+            result.risk_score === null ? "N/A" : `${result.risk_score}/100`;
 
         $("#result-message").textContent = result.message;
 
@@ -226,16 +539,27 @@ $("#analyze-form").addEventListener("submit", async event => {
         } else {
             result.indicators.forEach(indicator => {
                 const item = document.createElement("li");
-
                 const description = indicator.description || indicator.category;
                 const terms = indicator.matched_terms || [];
 
                 item.textContent = terms.length
                     ? `${description} Matched: ${terms.join(", ")}`
                     : description;
-
                 list.appendChild(item);
             });
+        }
+
+        const repBox = $("#community-rep-box");
+        if (reputation) {
+            repBox.classList.remove("hidden");
+            const repStatus = $("#rep-status");
+            repStatus.className = `status status-${reputation.reputation}`;
+            repStatus.textContent = reputation.reputation;
+            $("#rep-summary").textContent =
+                `Total reports: ${reputation.total_reports} ` +
+                `(Confirmed: ${reputation.confirmed_reports}, Pending: ${reputation.pending_reports}, Rejected: ${reputation.rejected_reports})`;
+        } else {
+            repBox.classList.add("hidden");
         }
 
         const intelBox = $("#external-intel-box");
@@ -243,13 +567,10 @@ $("#analyze-form").addEventListener("submit", async event => {
 
         if (intel) {
             intelBox.classList.remove("hidden");
-
             const intelStatus = $("#intel-status");
             intelStatus.className = `status status-${intel.status}`;
             intelStatus.textContent = intel.status;
-
-            $("#intel-provider").textContent =
-                `Provider: ${intel.provider || "URLhaus"}`;
+            $("#intel-provider").textContent = `Provider: ${intel.provider || "URLhaus"}`;
 
             const statusMessages = {
                 FOUND: "Malware-distribution URL match found in URLhaus.",
@@ -257,8 +578,7 @@ $("#analyze-form").addEventListener("submit", async event => {
                 UNAVAILABLE: "URLhaus lookup is currently unavailable. Local heuristic assessment was still completed.",
                 NOT_CONFIGURED: "URLhaus API key is not configured on the backend. Local heuristic assessment was still completed."
             };
-            $("#intel-message").textContent =
-                statusMessages[intel.status] || intel.message || "";
+            $("#intel-message").textContent = statusMessages[intel.status] || intel.message || "";
 
             const detailsEl = $("#intel-details");
             detailsEl.replaceChildren();
@@ -290,41 +610,64 @@ $("#analyze-form").addEventListener("submit", async event => {
             result.disclaimer || "This result is not proof of malicious activity.";
 
         showToast("Analysis completed.");
-
     } catch (error) {
+        errorEl.textContent = error.message;
+        errorEl.classList.remove("hidden");
         showToast(error.message);
     } finally {
         button.disabled = false;
-        button.textContent = "Analyse input";
+        button.textContent = SCANNER_CONFIG[inputType].button;
     }
 });
 
 
-// COMMUNITY REPORTS
+// COMMUNITY REPORTS & REPUTATION
 
 $("#report-form").addEventListener("submit", async event => {
     event.preventDefault();
 
+    const submitBtn = $("#report-submit-btn");
     const inputType = $("#report-type").value;
     const value = $("#report-value").value.trim();
     const reason = $("#report-reason").value.trim();
 
+    submitBtn.disabled = true;
     try {
         await apiRequest("/api/reports", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                input_type: inputType,
-                value,
-                reason
-            })
+            body: JSON.stringify({ input_type: inputType, value, reason })
         });
 
         $("#report-form").reset();
-
         showToast("Report submitted for review.");
         await loadReports();
+    } catch (error) {
+        showToast(error.message);
+    } finally {
+        submitBtn.disabled = false;
+    }
+});
 
+$("#reputation-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const inputType = $("#rep-lookup-type").value;
+    const value = $("#rep-lookup-value").value.trim();
+
+    try {
+        const rep = await apiRequest(
+            `/api/reputation/${encodeURIComponent(inputType)}?value=${encodeURIComponent(value)}`
+        );
+        const box = $("#rep-lookup-result");
+        box.classList.remove("hidden");
+
+        const badge = $("#rep-lookup-badge");
+        badge.className = `status status-${rep.reputation}`;
+        badge.textContent = rep.reputation;
+
+        $("#rep-lookup-counts").textContent =
+            `Total: ${rep.total_reports} | Confirmed: ${rep.confirmed_reports} | Pending: ${rep.pending_reports} | Rejected: ${rep.rejected_reports}`;
+        $("#rep-lookup-disclaimer").textContent = rep.disclaimer || "";
     } catch (error) {
         showToast(error.message);
     }
@@ -337,48 +680,168 @@ async function loadReports() {
         const tbody = $("#reports-table");
 
         if (!data.reports.length) {
-            showEmpty(tbody, "No community reports available.", 5);
+            showEmpty(tbody, "No community reports available.", 6);
             return;
         }
 
-        const rows = data.reports.map(report => makeRow([
-            `#${report.id}`,
-            report.input_type.toUpperCase(),
-            report.target_value || "Message (hash protected)",
-            report.reason,
-            makeStatus(report.status)
-        ]));
+        const rows = data.reports.map(report => {
+            const viewBtn = document.createElement("button");
+            viewBtn.type = "button";
+            viewBtn.className = "text-button";
+            viewBtn.textContent = "Details";
+            viewBtn.addEventListener("click", () => openReportDetail(report.id));
+
+            return makeRow([
+                `#${report.id}`,
+                report.input_type.toUpperCase(),
+                report.target_value || "Message (SHA-256 protected)",
+                report.reason,
+                makeStatus(report.status),
+                viewBtn
+            ]);
+        });
 
         tbody.replaceChildren(...rows);
-
     } catch (error) {
         showToast(error.message);
     }
 }
 
 
-// ADMIN
+async function openReportDetail(reportId) {
+    try {
+        const report = await apiRequest(`/api/reports/${reportId}`);
+        const body = $("#modal-body");
+
+        const fields = [
+            ["Report ID", `#${report.id}`],
+            ["Input Type", report.input_type.toUpperCase()],
+            ["Target", report.target_value || "Message (SHA-256 protected)"],
+            ["Content Hash", report.content_hash],
+            ["Reason", report.reason],
+            ["Status", report.status],
+            ["Created At", report.created_at]
+        ];
+
+        const rows = fields.map(([label, val]) => {
+            const wrapper = document.createElement("div");
+            wrapper.className = "detail-row";
+            const dt = document.createElement("dt");
+            dt.textContent = label;
+            const dd = document.createElement("dd");
+            dd.textContent = val ?? "—";
+            wrapper.append(dt, dd);
+            return wrapper;
+        });
+
+        body.replaceChildren(...rows);
+        $("#report-modal").classList.remove("hidden");
+    } catch (error) {
+        showToast(error.message);
+    }
+}
+
+$("#modal-close").addEventListener("click", () => $("#report-modal").classList.add("hidden"));
+$("#report-modal").addEventListener("click", event => {
+    if (event.target.id === "report-modal") {
+        $("#report-modal").classList.add("hidden");
+    }
+});
+
+
+// THREAT INTELLIGENCE & BLOCKCHAIN PAGES
+
+async function loadThreatIntelligence() {
+    try {
+        const data = await apiRequest("/api/reports?limit=100");
+        const reports = data.reports || [];
+        const container = $("#intel-breakdown");
+
+        const urlCount = reports.filter(r => r.input_type === "url").length;
+        const phoneCount = reports.filter(r => r.input_type === "phone").length;
+        const msgCount = reports.filter(r => r.input_type === "message").length;
+        const confirmedCount = reports.filter(r => r.status === "CONFIRMED").length;
+
+        const stats = [
+            ["URL Reports (latest 100)", urlCount],
+            ["Phone Reports (latest 100)", phoneCount],
+            ["Message Reports (latest 100)", msgCount],
+            ["Confirmed Threats (latest 100)", confirmedCount]
+        ];
+
+        const items = stats.map(([label, count]) => {
+            const div = document.createElement("div");
+            div.className = "breakdown-item";
+            const span = document.createElement("span");
+            span.textContent = label;
+            const strong = document.createElement("strong");
+            strong.textContent = String(count);
+            div.append(span, strong);
+            return div;
+        });
+
+        container.replaceChildren(...items);
+    } catch (error) {
+        showToast(error.message);
+    }
+}
+
+
+async function loadBlockchainPage() {
+    const container = $("#blockchain-public-summary");
+    if (!adminToken) {
+        const p = document.createElement("p");
+        p.className = "muted";
+        p.textContent = "Audit logs and on-chain anchoring controls are restricted to authenticated administrators.";
+        const btn = document.createElement("button");
+        btn.className = "primary-button";
+        btn.textContent = "Go to Admin Panel";
+        btn.addEventListener("click", () => navigate("admin"));
+        container.replaceChildren(p, btn);
+        return;
+    }
+
+    try {
+        const data = await apiRequest("/api/admin/audit-logs?limit=100", {
+            headers: { "X-Admin-Token": adminToken }
+        });
+        const logs = data.audit_logs || [];
+        const anchored = logs.filter(e => e.anchor_status === "ANCHORED").length;
+        const verification = data.chain_verification;
+
+        const summary = document.createElement("p");
+        summary.className = "muted";
+        summary.textContent =
+            `Audit events: ${logs.length} | Anchored on-chain: ${anchored} | ` +
+            `Chain status: ${verification?.valid ? "Verified" : "Verification failed"}`;
+
+        const btn = document.createElement("button");
+        btn.className = "primary-button";
+        btn.textContent = "Manage Audit Logs in Admin Panel";
+        btn.addEventListener("click", () => navigate("admin"));
+
+        container.replaceChildren(summary, btn);
+    } catch (error) {
+        showToast(error.message);
+    }
+}
+
+
+// ADMIN PANEL
 
 $("#admin-login-form").addEventListener("submit", async event => {
     event.preventDefault();
-
     const token = $("#admin-token").value.trim();
 
     try {
-        const statistics = await apiRequest("/api/admin/statistics", {
+        await apiRequest("/api/admin/statistics", {
             headers: { "X-Admin-Token": token }
         });
 
         adminToken = token;
-
+        updateAdminHeaderState();
         $("#admin-login-card").classList.add("hidden");
         $("#admin-dashboard").classList.remove("hidden");
-
-        $("#stat-total").textContent = statistics.total_reports;
-        $("#stat-pending").textContent = statistics.pending_reports;
-        $("#stat-confirmed").textContent = statistics.confirmed_reports;
-        $("#stat-rejected").textContent = statistics.rejected_reports;
-
         $("#admin-token").value = "";
 
         showToast("Administrator authenticated.");
@@ -386,9 +849,9 @@ $("#admin-login-form").addEventListener("submit", async event => {
             loadAdminReports(),
             loadAdminAuditLogs()
         ]);
-
     } catch (error) {
         adminToken = null;
+        updateAdminHeaderState();
         showToast(error.message);
     }
 });
@@ -400,10 +863,7 @@ async function loadAdminReports() {
     try {
         const data = await apiRequest("/api/reports?limit=100");
         const tbody = $("#admin-reports");
-
-        const pending = data.reports.filter(
-            report => report.status === "PENDING"
-        );
+        const pending = data.reports.filter(report => report.status === "PENDING");
 
         if (!pending.length) {
             showEmpty(tbody, "No pending reports to review.", 5);
@@ -412,12 +872,9 @@ async function loadAdminReports() {
 
         const rows = pending.map(report => {
             const row = document.createElement("tr");
-
             row.appendChild(makeCell(`#${report.id}`));
             row.appendChild(makeCell(report.input_type.toUpperCase()));
-            row.appendChild(makeCell(
-                report.target_value || "Message (hash protected)"
-            ));
+            row.appendChild(makeCell(report.target_value || "Message (SHA-256 protected)"));
             row.appendChild(makeCell(report.reason));
 
             const actionCell = document.createElement("td");
@@ -427,28 +884,20 @@ async function loadAdminReports() {
             const confirmButton = document.createElement("button");
             confirmButton.className = "confirm-button";
             confirmButton.textContent = "Confirm";
-
-            confirmButton.addEventListener("click", () => {
-                moderateReport(report.id, "CONFIRMED");
-            });
+            confirmButton.addEventListener("click", () => moderateReport(report.id, "CONFIRMED"));
 
             const rejectButton = document.createElement("button");
             rejectButton.className = "reject-button";
             rejectButton.textContent = "Reject";
-
-            rejectButton.addEventListener("click", () => {
-                moderateReport(report.id, "REJECTED");
-            });
+            rejectButton.addEventListener("click", () => moderateReport(report.id, "REJECTED"));
 
             actions.append(confirmButton, rejectButton);
             actionCell.appendChild(actions);
             row.appendChild(actionCell);
-
             return row;
         });
 
         tbody.replaceChildren(...rows);
-
     } catch (error) {
         showToast(error.message);
     }
@@ -461,7 +910,6 @@ async function moderateReport(reportId, status) {
     const confirmed = window.confirm(
         `Are you sure you want to mark report #${reportId} as ${status}?`
     );
-
     if (!confirmed) return;
 
     try {
@@ -469,20 +917,16 @@ async function moderateReport(reportId, status) {
             `/api/admin/reports/${reportId}?status=${status}`,
             {
                 method: "PATCH",
-                headers: {
-                    "X-Admin-Token": adminToken
-                }
+                headers: { "X-Admin-Token": adminToken }
             }
         );
 
         showToast(`Report #${reportId} ${status.toLowerCase()}.`);
-
         await Promise.all([
             loadAdminReports(),
             loadAdminAuditLogs(),
             loadDashboard()
         ]);
-
     } catch (error) {
         showToast(error.message);
     }
@@ -491,12 +935,11 @@ async function moderateReport(reportId, status) {
 
 $("#admin-logout").addEventListener("click", () => {
     adminToken = null;
-
+    updateAdminHeaderState();
     $("#admin-dashboard").classList.add("hidden");
     $("#admin-login-card").classList.remove("hidden");
 
     showToast("Administrator logged out.");
-
     loadDashboard();
 });
 
@@ -525,7 +968,6 @@ async function loadAdminAuditLogs() {
 
         const rows = logs.map(entry => {
             const row = document.createElement("tr");
-
             row.appendChild(makeCell(`#${entry.id}`));
             row.appendChild(makeCell(`#${entry.report_id}`));
             row.appendChild(makeCell(entry.action));
@@ -561,7 +1003,6 @@ async function loadAdminAuditLogs() {
             actions.appendChild(anchorButton);
             controlCell.appendChild(actions);
             row.appendChild(controlCell);
-
             return row;
         });
 
@@ -609,19 +1050,19 @@ $("#verify-audit-chain").addEventListener("click", async () => {
 });
 
 
-// REFRESH BUTTONS
+// REFRESH & INITIALIZATION
 
 $("#refresh-dashboard").addEventListener("click", loadDashboard);
 $("#refresh-reports").addEventListener("click", loadReports);
 
-
-// INITIALIZATION
-
 async function initializeApp() {
+    updateAdminHeaderState();
     try {
         await apiRequest("/api/health");
         await loadDashboard();
     } catch (error) {
+        $("#api-status-pill").classList.add("offline");
+        $("#api-status-pill span:last-child").textContent = "API Offline";
         showToast("Unable to connect to the ScamShield API.");
     }
 }

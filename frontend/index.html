@@ -3,169 +3,275 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="theme-color" content="#101b32">
+    <meta name="theme-color" content="#F5F7FA">
     <title>ScamShield | Scam Intelligence Platform</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
 
-<div class="app-layout">
+<div class="app-shell">
 
-    <aside class="sidebar">
-        <div class="brand">
-            <div class="brand-icon">S</div>
-            <div>
-                <h2>ScamShield</h2>
-                <span>Digital Threat Intelligence</span>
+    <header class="top-header">
+        <div class="header-inner">
+            <div class="brand" role="button" tabindex="0" data-go="dashboard">
+                <div class="brand-mark" aria-hidden="true">S</div>
+                <div class="brand-text">
+                    <span class="brand-name">ScamShield</span>
+                    <span class="brand-sub">Threat Intelligence</span>
+                </div>
+            </div>
+
+            <button class="mobile-menu-btn" id="mobile-menu-toggle" aria-label="Toggle navigation" aria-expanded="false">
+                <span></span><span></span><span></span>
+            </button>
+
+            <nav class="top-nav" id="top-nav" aria-label="Primary navigation">
+                <button class="nav-item active" data-section="dashboard">Dashboard</button>
+                <button class="nav-item" data-section="analyzer">Threat Analyzer</button>
+                <button class="nav-item" data-section="reports">Community Reports</button>
+                <button class="nav-item" data-section="intelligence">Threat Intelligence</button>
+                <button class="nav-item" data-section="blockchain">Blockchain</button>
+                <button class="nav-item" data-section="awareness">Scam Awareness</button>
+                <button class="nav-item" data-section="admin">Admin Panel</button>
+            </nav>
+
+            <div class="header-status">
+                <span class="api-pill" id="api-status-pill">
+                    <span class="status-dot"></span>
+                    <span>API Online</span>
+                </span>
+                <button class="admin-badge-btn" id="header-admin-pill" data-go="admin">
+                    Admin: Locked
+                </button>
             </div>
         </div>
+    </header>
 
-        <nav class="navigation">
-            <button class="nav-item active" data-section="dashboard">Dashboard</button>
-            <button class="nav-item" data-section="analyzer">Threat Analyzer</button>
-            <button class="nav-item" data-section="reports">Community Reports</button>
-            <button class="nav-item" data-section="admin">Admin Panel</button>
-        </nav>
-
-        <div class="sidebar-footer">
-            <span class="status-dot"></span>
-            <span>Detection API connected</span>
-        </div>
-    </aside>
-
-    <main class="main-content">
-
-        <header class="topbar">
-            <div>
-                <p class="eyebrow">SCAM INTELLIGENCE PLATFORM</p>
-                <h1 id="page-title">Dashboard</h1>
-            </div>
-            <div class="topbar-badge">MVP VERSION 1.0</div>
-        </header>
+    <main class="main-container">
 
         <!-- DASHBOARD -->
         <section id="dashboard" class="page-section active">
-
-            <div class="welcome-card">
+            <div class="page-header">
                 <div>
-                    <p class="eyebrow light">SECURITY OVERVIEW</p>
-                    <h2>Stay aware. Stay protected.</h2>
-                    <p>Identify suspicious digital activity through security indicators and community intelligence.</p>
-                    <button class="primary-button" data-go="analyzer">Analyse a threat</button>
+                    <p class="eyebrow">SECURITY OPERATIONS OVERVIEW</p>
+                    <h1>Scam Intelligence Dashboard</h1>
+                    <p class="page-subtitle">Real-time heuristic detection, community reporting, and tamper-evident audit metrics.</p>
                 </div>
-                <div class="shield-illustration">S</div>
-            </div>
-
-            <div class="section-heading">
-                <div>
-                    <h2>Community overview</h2>
-                    <p>Current reporting activity</p>
+                <div class="page-actions">
+                    <button class="secondary-button" id="refresh-dashboard">Refresh data</button>
+                    <button class="primary-button" data-go="analyzer">New Scan</button>
                 </div>
-                <button class="secondary-button" id="refresh-dashboard">Refresh data</button>
             </div>
 
             <div class="stats-grid">
                 <article class="stat-card">
-                    <span>Total reports</span>
-                    <strong id="stat-total">—</strong>
-                    <small>All submitted reports</small>
-                </article>
-
-                <article class="stat-card">
-                    <span>Pending review</span>
-                    <strong id="stat-pending">—</strong>
-                    <small>Awaiting moderation</small>
-                </article>
-
-                <article class="stat-card">
-                    <span>Confirmed reports</span>
-                    <strong id="stat-confirmed">—</strong>
-                    <small>Moderator confirmed</small>
-                </article>
-
-                <article class="stat-card">
-                    <span>Rejected reports</span>
-                    <strong id="stat-rejected">—</strong>
-                    <small>Rejected submissions</small>
-                </article>
-            </div>
-
-            <div class="content-card">
-                <div class="section-heading">
-                    <div>
-                        <h2>Recent community reports</h2>
-                        <p>Latest submitted reports</p>
+                    <div class="stat-top">
+                        <span class="stat-label">Total Reports</span>
+                        <span class="stat-tag">All</span>
                     </div>
-                    <button class="text-button" data-go="reports">View all</button>
-                </div>
-                <div class="table-wrapper">
-                    <table>
-                        <thead>
-                            <tr>
-                                <th>Report ID</th>
-                                <th>Type</th>
-                                <th>Target</th>
-                                <th>Status</th>
-                                <th>Submitted</th>
-                            </tr>
-                        </thead>
-                        <tbody id="dashboard-reports">
-                            <tr><td colspan="5" class="empty-state">Loading reports...</td></tr>
-                        </tbody>
-                    </table>
-                </div>
+                    <strong class="stat-value" id="stat-total">—</strong>
+                    <small class="stat-meta" id="stat-total-meta">From reporting database</small>
+                </article>
+
+                <article class="stat-card">
+                    <div class="stat-top">
+                        <span class="stat-label">Verified Threats</span>
+                        <span class="stat-tag tag-teal">Confirmed</span>
+                    </div>
+                    <strong class="stat-value" id="stat-confirmed">—</strong>
+                    <small class="stat-meta">Moderator-confirmed reports</small>
+                </article>
+
+                <article class="stat-card">
+                    <div class="stat-top">
+                        <span class="stat-label">Pending Investigations</span>
+                        <span class="stat-tag tag-amber">Pending</span>
+                    </div>
+                    <strong class="stat-value" id="stat-pending">—</strong>
+                    <small class="stat-meta">Awaiting admin review</small>
+                </article>
+
+                <article class="stat-card">
+                    <div class="stat-top">
+                        <span class="stat-label">Blockchain Anchors</span>
+                        <span class="stat-tag tag-navy">On-Chain</span>
+                    </div>
+                    <strong class="stat-value" id="stat-anchored">—</strong>
+                    <small class="stat-meta" id="stat-anchored-meta">Authenticate as admin to load</small>
+                </article>
             </div>
 
+            <div class="dashboard-grid">
+                <div class="dashboard-left">
+                    <div class="analytics-row">
+                        <article class="card chart-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Moderation Status Distribution</h3>
+                                    <p class="muted">Confirmed vs. pending vs. rejected</p>
+                                </div>
+                            </div>
+                            <div class="chart-wrap">
+                                <canvas id="status-chart" aria-label="Moderation status distribution"></canvas>
+                                <p class="chart-fallback hidden" id="status-chart-fallback"></p>
+                            </div>
+                        </article>
+
+                        <article class="card chart-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Reports by Input Type</h3>
+                                    <p class="muted">URL vs. phone vs. message</p>
+                                </div>
+                            </div>
+                            <div class="chart-wrap">
+                                <canvas id="type-chart" aria-label="Reports by input type"></canvas>
+                                <p class="chart-fallback hidden" id="type-chart-fallback"></p>
+                            </div>
+                        </article>
+                    </div>
+
+                    <article class="card chart-card">
+                        <div class="card-header">
+                            <div>
+                                <h3>Reporting Trends</h3>
+                                <p class="muted">Submitted reports grouped by UTC date</p>
+                            </div>
+                        </div>
+                        <div class="chart-wrap chart-wrap-wide">
+                            <canvas id="trend-chart" aria-label="Reporting trends over time"></canvas>
+                            <p class="chart-fallback hidden" id="trend-chart-fallback"></p>
+                        </div>
+                    </article>
+
+                    <div class="indicators-row">
+                        <article class="card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Frequently Reported URLs</h3>
+                                    <p class="muted">Most submitted URL targets</p>
+                                </div>
+                            </div>
+                            <ul class="indicator-list" id="top-urls-list">
+                                <li class="empty-item">Loading...</li>
+                            </ul>
+                        </article>
+
+                        <article class="card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Frequently Reported Phones</h3>
+                                    <p class="muted">Most submitted phone targets</p>
+                                </div>
+                            </div>
+                            <ul class="indicator-list" id="top-phones-list">
+                                <li class="empty-item">Loading...</li>
+                            </ul>
+                        </article>
+                    </div>
+                </div>
+
+                <aside class="dashboard-right">
+                    <article class="card investigations-card">
+                        <div class="card-header">
+                            <div>
+                                <h3>Recent Investigations</h3>
+                                <p class="muted">Latest community submissions</p>
+                            </div>
+                            <button class="text-button" data-go="reports">View all</button>
+                        </div>
+                        <div class="investigation-list" id="recent-investigations">
+                            <p class="empty-state">Loading recent reports...</p>
+                        </div>
+                    </article>
+
+                    <article class="card">
+                        <div class="card-header">
+                            <div>
+                                <h3>Blockchain Audit Activity</h3>
+                                <p class="muted">Latest moderation anchors</p>
+                            </div>
+                            <button class="text-button" data-go="blockchain">Details</button>
+                        </div>
+                        <div id="dashboard-blockchain-activity">
+                            <p class="empty-state">Authenticate in Admin Panel to inspect live audit anchors.</p>
+                        </div>
+                    </article>
+                </aside>
+            </div>
         </section>
 
-        <!-- ANALYZER -->
+        <!-- THREAT ANALYZER -->
         <section id="analyzer" class="page-section">
-
-            <div class="section-heading">
+            <div class="page-header">
                 <div>
-                    <h2>Threat Analyzer</h2>
-                    <p>Inspect suspicious URLs, messages and phone numbers.</p>
+                    <p class="eyebrow">MULTI-SIGNAL DETECTION ENGINE</p>
+                    <h1>Threat Analyzer</h1>
+                    <p class="page-subtitle">Inspect URLs, suspicious messages, and phone numbers using local heuristics, URLhaus, and community reputation.</p>
                 </div>
             </div>
 
-            <div class="content-card analyzer-card">
-                <form id="analyze-form">
+            <div class="analyzer-layout">
+                <article class="card">
+                    <div class="scanner-tabs" role="tablist" aria-label="Scanner modes">
+                        <button type="button" class="scanner-tab active" data-scanner="url" role="tab" aria-selected="true">URL Scanner</button>
+                        <button type="button" class="scanner-tab" data-scanner="message" role="tab" aria-selected="false">Message Scanner</button>
+                        <button type="button" class="scanner-tab" data-scanner="phone" role="tab" aria-selected="false">Phone Checker</button>
+                    </div>
 
-                    <label for="input-type">Select input type</label>
-                    <select id="input-type" required>
-                        <option value="url">Website URL</option>
-                        <option value="message">Suspicious message</option>
-                        <option value="phone">Phone number</option>
-                    </select>
+                    <form id="analyze-form">
+                        <input type="hidden" id="input-type" value="url">
 
-                    <label for="analyze-value">Enter the suspicious content</label>
-                    <textarea id="analyze-value" rows="5" maxlength="5000"
-                        placeholder="Enter a URL, message or phone number..." required></textarea>
+                        <label for="analyze-value" id="analyze-label">Website URL to inspect</label>
+                        <textarea id="analyze-value" rows="5" maxlength="5000"
+                            placeholder="https://example.com or http://192.168.1.10/login/verify" required></textarea>
 
-                    <button type="submit" class="primary-button" id="analyze-button">
-                        Analyse input
-                    </button>
-                </form>
+                        <p class="field-error hidden" id="analyze-error"></p>
 
-                <div id="analysis-result" class="result-container hidden" aria-live="polite">
+                        <div class="form-actions">
+                            <button type="submit" class="primary-button" id="analyze-button">
+                                Analyse URL
+                            </button>
+                            <button type="button" class="secondary-button" id="analyze-clear">
+                                Clear
+                            </button>
+                        </div>
+                    </form>
+                </article>
+
+                <article id="analysis-result" class="card result-container hidden" aria-live="polite">
                     <div class="result-header">
                         <div>
-                            <p class="eyebrow">ANALYSIS RESULT</p>
-                            <h2 id="result-level">—</h2>
+                            <p class="eyebrow">SCAN ASSESSMENT</p>
+                            <div class="result-title-row">
+                                <h2 id="result-level">—</h2>
+                                <span id="result-risk-badge" class="risk-pill">—</span>
+                            </div>
                         </div>
-                        <div class="score-circle" id="result-score">—</div>
+                        <div class="score-badge" id="result-score">—</div>
                     </div>
 
-                    <p id="result-message"></p>
+                    <p id="result-message" class="result-summary"></p>
 
-                    <div class="result-details">
-                        <h3>Local heuristic indicators</h3>
-                        <ul id="result-indicators"></ul>
+                    <div class="result-section">
+                        <h3>Local Heuristic Explanations</h3>
+                        <ul id="result-indicators" class="clean-list"></ul>
                     </div>
 
-                    <div id="external-intel-box" class="external-intel hidden">
-                        <div class="external-intel-header">
-                            <h3>External Threat Intelligence</h3>
+                    <div id="community-rep-box" class="intel-box hidden">
+                        <div class="intel-box-header">
+                            <h4>Community Reputation</h4>
+                            <span id="rep-status" class="status">—</span>
+                        </div>
+                        <p id="rep-summary" class="muted"></p>
+                    </div>
+
+                    <div id="external-intel-box" class="intel-box hidden">
+                        <div class="intel-box-header">
+                            <h4>External Threat Intelligence</h4>
                             <span id="intel-status" class="status">—</span>
                         </div>
                         <p id="intel-provider" class="muted"></p>
@@ -175,58 +281,86 @@
                     </div>
 
                     <p class="disclaimer" id="result-disclaimer"></p>
-                </div>
+                </article>
             </div>
-
         </section>
 
         <!-- COMMUNITY REPORTS -->
         <section id="reports" class="page-section">
-
-            <div class="section-heading">
+            <div class="page-header">
                 <div>
-                    <h2>Community Reports</h2>
-                    <p>Report suspicious digital activity and explore submissions.</p>
+                    <p class="eyebrow">CROWD-SOURCED EVIDENCE</p>
+                    <h1>Community Reports</h1>
+                    <p class="page-subtitle">Submit suspicious activity and inspect moderation-tracked community reports.</p>
                 </div>
-            </div>
-
-            <div class="content-card">
-                <h3>Submit a report</h3>
-
-                <form id="report-form">
-                    <label for="report-type">Report type</label>
-                    <select id="report-type" required>
-                        <option value="url">Website URL</option>
-                        <option value="phone">Phone number</option>
-                        <option value="message">Suspicious message</option>
-                    </select>
-
-                    <label for="report-value">Reported content</label>
-                    <textarea id="report-value" rows="3" maxlength="5000"
-                        placeholder="Enter the suspicious content..." required></textarea>
-
-                    <label for="report-reason">Reason for reporting</label>
-                    <textarea id="report-reason" rows="2" minlength="5" maxlength="500"
-                        placeholder="Explain why you consider this suspicious..." required></textarea>
-
-                    <button type="submit" class="primary-button">Submit report</button>
-                </form>
-
-                <p class="disclaimer">
-                    Do not include passwords, OTPs, financial information or unnecessary personal data.
-                    Reports are initially marked as pending review.
-                </p>
-            </div>
-
-            <div class="content-card">
-                <div class="section-heading">
-                    <div>
-                        <h2>Submitted reports</h2>
-                        <p>Community reporting activity</p>
-                    </div>
+                <div class="page-actions">
                     <button class="secondary-button" id="refresh-reports">Refresh</button>
                 </div>
+            </div>
 
+            <div class="two-col-grid">
+                <article class="card">
+                    <h3>Submit a Scam Report</h3>
+                    <form id="report-form">
+                        <label for="report-type">Report category</label>
+                        <select id="report-type" required>
+                            <option value="url">Website URL</option>
+                            <option value="phone">Phone number</option>
+                            <option value="message">Suspicious message</option>
+                        </select>
+
+                        <label for="report-value">Reported target / content</label>
+                        <textarea id="report-value" rows="3" maxlength="5000"
+                            placeholder="Enter the suspicious URL, phone number, or message..." required></textarea>
+
+                        <label for="report-reason">Reason for reporting</label>
+                        <textarea id="report-reason" rows="2" minlength="5" maxlength="500"
+                            placeholder="Explain why you consider this suspicious (min 5 characters)..." required></textarea>
+
+                        <button type="submit" class="primary-button" id="report-submit-btn">Submit report</button>
+                    </form>
+
+                    <p class="disclaimer">
+                        Message contents are hashed (SHA-256) and not stored in plain text. Avoid including personal data, passwords, or OTPs.
+                    </p>
+                </article>
+
+                <article class="card">
+                    <h3>Check Community Reputation</h3>
+                    <p class="muted">Query report history for a specific URL, phone number, or message.</p>
+                    <form id="reputation-form">
+                        <label for="rep-lookup-type">Input type</label>
+                        <select id="rep-lookup-type" required>
+                            <option value="url">Website URL</option>
+                            <option value="phone">Phone number</option>
+                            <option value="message">Suspicious message</option>
+                        </select>
+
+                        <label for="rep-lookup-value">Value to check</label>
+                        <textarea id="rep-lookup-value" rows="2" maxlength="5000"
+                            placeholder="Enter URL, phone number, or message..." required></textarea>
+
+                        <button type="submit" class="secondary-button">Check reputation</button>
+                    </form>
+
+                    <div id="rep-lookup-result" class="intel-box hidden">
+                        <div class="intel-box-header">
+                            <h4>Reputation Result</h4>
+                            <span id="rep-lookup-badge" class="status">—</span>
+                        </div>
+                        <p id="rep-lookup-counts" class="muted"></p>
+                        <p id="rep-lookup-disclaimer" class="disclaimer"></p>
+                    </div>
+                </article>
+            </div>
+
+            <article class="card">
+                <div class="card-header">
+                    <div>
+                        <h3>Submitted Community Reports</h3>
+                        <p class="muted">Latest submissions and moderation status</p>
+                    </div>
+                </div>
                 <div class="table-wrapper">
                     <table>
                         <thead>
@@ -236,47 +370,144 @@
                                 <th>Target</th>
                                 <th>Reason</th>
                                 <th>Status</th>
+                                <th>Action</th>
                             </tr>
                         </thead>
                         <tbody id="reports-table">
-                            <tr><td colspan="5" class="empty-state">Loading reports...</td></tr>
+                            <tr><td colspan="6" class="empty-state">Loading reports...</td></tr>
                         </tbody>
                     </table>
                 </div>
-            </div>
-
+            </article>
         </section>
 
-        <!-- ADMIN -->
-        <section id="admin" class="page-section">
-
-            <div class="section-heading">
+        <!-- THREAT INTELLIGENCE -->
+        <section id="intelligence" class="page-section">
+            <div class="page-header">
                 <div>
-                    <h2>Administration</h2>
-                    <p>Review and moderate community submissions.</p>
+                    <p class="eyebrow">EXTERNAL & COMMUNITY SIGNALS</p>
+                    <h1>Threat Intelligence</h1>
+                    <p class="page-subtitle">URLhaus malware intelligence overview and frequently reported community indicators.</p>
                 </div>
             </div>
 
-            <div class="content-card" id="admin-login-card">
-                <h3>Administrator authentication</h3>
-                <p class="muted">Enter the configured administrator token to access moderation features.</p>
+            <div class="two-col-grid">
+                <article class="card">
+                    <h3>URLhaus Malware Feed Integration</h3>
+                    <p class="muted">ScamShield queries abuse.ch URLhaus for known malware-distribution URLs while keeping local phishing heuristics independent.</p>
+                    <ul class="clean-list spaced-list">
+                        <li><strong>FOUND:</strong> URLhaus lists the URL as a malware-distribution resource; risk score is elevated.</li>
+                        <li><strong>NOT_FOUND:</strong> No malware record in URLhaus; local heuristic score is retained (not proof of safety).</li>
+                        <li><strong>UNAVAILABLE / NOT_CONFIGURED:</strong> External lookup failed or key unset; local analysis still completes.</li>
+                    </ul>
+                    <button class="primary-button" data-go="analyzer">Open URL Scanner</button>
+                </article>
+
+                <article class="card">
+                    <h3>Community Signal Breakdown</h3>
+                    <p class="muted">Live counts derived from current database records.</p>
+                    <div id="intel-breakdown" class="breakdown-grid">
+                        <p class="empty-state">Loading intelligence summary...</p>
+                    </div>
+                </article>
+            </div>
+        </section>
+
+        <!-- BLOCKCHAIN VERIFICATION -->
+        <section id="blockchain" class="page-section">
+            <div class="page-header">
+                <div>
+                    <p class="eyebrow">TAMPER-EVIDENT AUDIT LAYER</p>
+                    <h1>Blockchain Verification</h1>
+                    <p class="page-subtitle">Cryptographic SHA-256 hash chaining and EVM smart-contract anchoring (`ScamShieldAudit.sol`).</p>
+                </div>
+            </div>
+
+            <div class="two-col-grid">
+                <article class="card">
+                    <h3>Verification Architecture</h3>
+                    <ul class="clean-list spaced-list">
+                        <li><strong>1. SQLite Hash Chain:</strong> Every moderation action (`CONFIRMED` / `REJECTED`) is linked to the previous `event_hash` using deterministic canonical JSON + SHA-256.</li>
+                        <li><strong>2. EVM Transaction Submission:</strong> Authenticated admins can anchor event hashes on-chain via `web3.py` (`recordAuditHash`).</li>
+                        <li><strong>3. Confirmed Anchoring:</strong> Events are marked `ANCHORED` only after receipt confirmation (`status == 1`) and on-chain `verifyAuditHash` validation.</li>
+                        <li><strong>4. Zero PII On-Chain:</strong> Only `eventId`, `reportId`, and `eventHash` are recorded on-chain.</li>
+                    </ul>
+                </article>
+
+                <article class="card">
+                    <h3>Live Audit & Anchor Status</h3>
+                    <div id="blockchain-public-summary">
+                        <p class="muted">Audit logs and on-chain anchoring controls are restricted to authenticated administrators.</p>
+                        <button class="primary-button" data-go="admin">Go to Admin Panel</button>
+                    </div>
+                </article>
+            </div>
+        </section>
+
+        <!-- SCAM AWARENESS -->
+        <section id="awareness" class="page-section">
+            <div class="page-header">
+                <div>
+                    <p class="eyebrow">PREVENTION & EDUCATION</p>
+                    <h1>Scam Awareness</h1>
+                    <p class="page-subtitle">Common digital scam patterns detected by ScamShield and how to verify them safely.</p>
+                </div>
+            </div>
+
+            <div class="awareness-grid">
+                <article class="card">
+                    <h3>Phishing & Lookalike URLs</h3>
+                    <p class="muted">Watch for unencrypted HTTP, raw IP addresses, URL shorteners, punycode (`xn--`), and urgent login/verify paths. Always navigate to official domains directly.</p>
+                </article>
+                <article class="card">
+                    <h3>OTP & Credential Theft</h3>
+                    <p class="muted">Legitimate banks, support teams, and government agencies never ask for your OTP, PIN, CVV, or password via SMS, WhatsApp, or phone calls.</p>
+                </article>
+                <article class="card">
+                    <h3>Payment & Refund Fraud</h3>
+                    <p class="muted">Scammers often demand small "processing fees" or UPI approvals to claim refunds or prizes. Approving a UPI collect request sends money out.</p>
+                </article>
+                <article class="card">
+                    <h3>Authority Impersonation</h3>
+                    <p class="muted">Messages claiming your account will be blocked within 24 hours by bank officials, tax departments, or police are classic pressure tactics.</p>
+                </article>
+            </div>
+        </section>
+
+        <!-- ADMIN PANEL -->
+        <section id="admin" class="page-section">
+            <div class="page-header">
+                <div>
+                    <p class="eyebrow">ACCESS-CONTROLLED MODERATION</p>
+                    <h1>Admin Panel</h1>
+                    <p class="page-subtitle">Authenticate with the server admin token to moderate reports, verify the audit hash chain, and anchor hashes on-chain.</p>
+                </div>
+            </div>
+
+            <article class="card admin-login-card" id="admin-login-card">
+                <h3>Administrator Authentication</h3>
+                <p class="muted">Token is held in memory only for this session and never saved to browser storage.</p>
 
                 <form id="admin-login-form">
                     <label for="admin-token">Admin token</label>
                     <input type="password" id="admin-token" autocomplete="off"
-                        placeholder="Enter admin token" required>
-                    <button type="submit" class="primary-button">Authenticate</button>
+                        placeholder="Enter SCAMSHIELD_ADMIN_TOKEN" required>
+                    <div class="form-actions">
+                        <button type="submit" class="primary-button">Authenticate</button>
+                    </div>
                 </form>
-            </div>
+            </article>
 
             <div id="admin-dashboard" class="hidden">
-
                 <div class="admin-toolbar">
-                    <h3>Pending submissions</h3>
+                    <div>
+                        <h3>Pending Submissions</h3>
+                        <p class="muted">Confirm or reject community reports before they affect verified reputation.</p>
+                    </div>
                     <button class="secondary-button" id="admin-logout">Logout</button>
                 </div>
 
-                <div class="content-card">
+                <article class="card">
                     <div class="table-wrapper">
                         <table>
                             <thead>
@@ -293,17 +524,17 @@
                             </tbody>
                         </table>
                     </div>
-                </div>
+                </article>
 
                 <div class="admin-toolbar">
                     <div>
-                        <h3>Moderation audit log</h3>
+                        <h3>Moderation Audit Log</h3>
                         <p class="muted" id="audit-verification-summary">Chain integrity not verified yet.</p>
                     </div>
-                    <button class="primary-button" id="verify-audit-chain">Verify integrity</button>
+                    <button class="primary-button" id="verify-audit-chain">Verify Integrity</button>
                 </div>
 
-                <div class="content-card">
+                <article class="card">
                     <div class="table-wrapper">
                         <table>
                             <thead>
@@ -322,22 +553,32 @@
                             </tbody>
                         </table>
                     </div>
-                </div>
-
+                </article>
             </div>
-
         </section>
 
         <footer class="footer">
-            <p>ScamShield © 2026 · Multi-Signal Scam Intelligence</p>
-            <p>Heuristic assessments are indicators, not proof of malicious activity.</p>
+            <p>ScamShield © 2026 · Digital Scam Intelligence Platform</p>
+            <p>Heuristic assessments and community reports are indicators, not proof of malicious activity.</p>
         </footer>
 
     </main>
 </div>
 
+<!-- REPORT DETAIL MODAL -->
+<div id="report-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+        <div class="modal-header">
+            <h3 id="modal-title">Report Details</h3>
+            <button type="button" class="text-button" id="modal-close" aria-label="Close modal">Close</button>
+        </div>
+        <dl class="detail-list" id="modal-body"></dl>
+    </div>
+</div>
+
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 <script src="/js/app.js"></script>
 </body>
 </html>
