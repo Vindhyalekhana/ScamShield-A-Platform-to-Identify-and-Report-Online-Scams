@@ -185,7 +185,8 @@ function renderChart(canvasId, fallbackId, config, fallbackText) {
 }
 
 
-function renderDashboardCharts(reports, statusCounts) {
+function renderDashboardCharts(publicStats) {
+    const statusCounts = publicStats.by_status || { CONFIRMED: 0, PENDING: 0, REJECTED: 0 };
     renderChart(
         "status-chart",
         "status-chart-fallback",
@@ -208,18 +209,7 @@ function renderDashboardCharts(reports, statusCounts) {
         `Confirmed: ${statusCounts.CONFIRMED} | Pending: ${statusCounts.PENDING} | Rejected: ${statusCounts.REJECTED}`
     );
 
-    const typeCounts = { url: 0, phone: 0, message: 0 };
-    const dateCounts = {};
-
-    reports.forEach(report => {
-        if (Object.prototype.hasOwnProperty.call(typeCounts, report.input_type)) {
-            typeCounts[report.input_type] += 1;
-        }
-        const day = (report.created_at || "").slice(0, 10);
-        if (day) {
-            dateCounts[day] = (dateCounts[day] || 0) + 1;
-        }
-    });
+    const typeCounts = publicStats.by_type || { url: 0, phone: 0, message: 0 };
 
     renderChart(
         "type-chart",
@@ -243,8 +233,9 @@ function renderDashboardCharts(reports, statusCounts) {
         `URL: ${typeCounts.url} | Phone: ${typeCounts.phone} | Message: ${typeCounts.message}`
     );
 
-    const sortedDates = Object.keys(dateCounts).sort();
-    const dateValues = sortedDates.map(day => dateCounts[day]);
+    const byDate = publicStats.by_date || [];
+    const sortedDates = byDate.map(item => item.date);
+    const dateValues = byDate.map(item => item.count);
 
     renderChart(
         "trend-chart",
@@ -370,13 +361,9 @@ function renderRecentInvestigations(reports) {
 
 async function loadDashboard() {
     try {
-        const [reportsData, statistics, auditData] = await Promise.all([
+        const [reportsData, publicStats, auditData] = await Promise.all([
             apiRequest("/api/reports?limit=100"),
-            adminToken
-                ? apiRequest("/api/admin/statistics", {
-                    headers: { "X-Admin-Token": adminToken }
-                })
-                : Promise.resolve(null),
+            apiRequest("/api/statistics/public"),
             adminToken
                 ? apiRequest("/api/admin/audit-logs?limit=100", {
                     headers: { "X-Admin-Token": adminToken }
@@ -385,29 +372,10 @@ async function loadDashboard() {
         ]);
 
         const reports = reportsData.reports || [];
-        const derivedCounts = { PENDING: 0, CONFIRMED: 0, REJECTED: 0 };
-        reports.forEach(report => {
-            if (Object.prototype.hasOwnProperty.call(derivedCounts, report.status)) {
-                derivedCounts[report.status] += 1;
-            }
-        });
+        const activeCounts = publicStats.by_status || { PENDING: 0, CONFIRMED: 0, REJECTED: 0 };
 
-        const activeCounts = statistics
-            ? {
-                PENDING: statistics.pending_reports,
-                CONFIRMED: statistics.confirmed_reports,
-                REJECTED: statistics.rejected_reports
-            }
-            : derivedCounts;
-
-        if (statistics) {
-            $("#stat-total").textContent = statistics.total_reports;
-            $("#stat-total-meta").textContent = "Exact database total (admin)";
-        } else {
-            $("#stat-total").textContent = reports.length;
-            $("#stat-total-meta").textContent = "Latest 100 public reports";
-        }
-
+        $("#stat-total").textContent = publicStats.total_reports;
+        $("#stat-total-meta").textContent = "All submitted reports";
         $("#stat-confirmed").textContent = activeCounts.CONFIRMED;
         $("#stat-pending").textContent = activeCounts.PENDING;
 
@@ -449,7 +417,7 @@ async function loadDashboard() {
             bcContainer.replaceChildren(msg);
         }
 
-        renderDashboardCharts(reports, activeCounts);
+        renderDashboardCharts(publicStats);
         renderTopTargets("top-urls-list", reports, "url");
         renderTopTargets("top-phones-list", reports, "phone");
         renderRecentInvestigations(reports);
@@ -753,20 +721,17 @@ $("#report-modal").addEventListener("click", event => {
 
 async function loadThreatIntelligence() {
     try {
-        const data = await apiRequest("/api/reports?limit=100");
-        const reports = data.reports || [];
+        const publicStats = await apiRequest("/api/statistics/public");
         const container = $("#intel-breakdown");
 
-        const urlCount = reports.filter(r => r.input_type === "url").length;
-        const phoneCount = reports.filter(r => r.input_type === "phone").length;
-        const msgCount = reports.filter(r => r.input_type === "message").length;
-        const confirmedCount = reports.filter(r => r.status === "CONFIRMED").length;
+        const byType = publicStats.by_type || { url: 0, phone: 0, message: 0 };
+        const byStatus = publicStats.by_status || { CONFIRMED: 0 };
 
         const stats = [
-            ["URL Reports (latest 100)", urlCount],
-            ["Phone Reports (latest 100)", phoneCount],
-            ["Message Reports (latest 100)", msgCount],
-            ["Confirmed Threats (latest 100)", confirmedCount]
+            ["URL Reports", byType.url],
+            ["Phone Reports", byType.phone],
+            ["Message Reports", byType.message],
+            ["Confirmed Threats", byStatus.CONFIRMED]
         ];
 
         const items = stats.map(([label, count]) => {

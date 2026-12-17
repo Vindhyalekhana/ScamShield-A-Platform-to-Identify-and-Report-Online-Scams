@@ -4,7 +4,7 @@ import secrets
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query, Depends, Header
+from fastapi import FastAPI, HTTPException, Query, Depends, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
@@ -17,13 +17,19 @@ from backend.database import (
     get_report,
     get_reputation,
     get_report_statistics,
+    get_public_statistics,
     get_moderation_audit_logs,
     get_moderation_audit_logs_ordered,
     update_report_status
 )
 
 from backend.detection.risk_engine import analyze_input
-from backend.rate_limiter import limit_analyze, limit_report
+from backend.rate_limiter import (
+    check_admin_auth_limit,
+    limit_analyze,
+    limit_report,
+    record_admin_auth_failure,
+)
 from backend.services.audit_chain import verify_audit_chain
 from backend.services.blockchain_service import anchor_audit_event
 
@@ -48,14 +54,17 @@ app = FastAPI(
 ADMIN_TOKEN = os.getenv("SCAMSHIELD_ADMIN_TOKEN")
 
 
-def verify_admin(x_admin_token: str = Header(default="")):
+def verify_admin(request: Request, x_admin_token: str = Header(default="")):
     if not ADMIN_TOKEN:
         raise HTTPException(
             status_code=503,
             detail="Admin authentication is not configured."
         )
 
+    check_admin_auth_limit(request)
+
     if not secrets.compare_digest(x_admin_token, ADMIN_TOKEN):
+        record_admin_auth_failure(request)
         raise HTTPException(
             status_code=401,
             detail="Invalid admin credentials."
@@ -72,7 +81,7 @@ app.add_middleware(
     ],
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH"],
-    allow_headers=["Content-Type"]
+    allow_headers=["Content-Type", "X-Admin-Token"]
 )
 
 
@@ -147,11 +156,18 @@ def submit_report(request: ReportRequest):
     }
 
 
+@app.get("/api/statistics/public")
+def public_statistics():
+    return get_public_statistics()
+
+
 @app.get("/api/reports")
 def list_reports(
-    limit: int = Query(default=50, ge=1, le=100)
+    limit: int = Query(default=50, ge=1, le=100),
+    status: Literal["PENDING", "CONFIRMED", "REJECTED"] | None = Query(default=None),
+    input_type: Literal["url", "phone", "message"] | None = Query(default=None),
 ):
-    reports = get_reports(limit)
+    reports = get_reports(limit=limit, status=status, input_type=input_type)
 
     return {
         "total": len(reports),

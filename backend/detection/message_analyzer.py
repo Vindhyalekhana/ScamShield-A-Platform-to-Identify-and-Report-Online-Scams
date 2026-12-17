@@ -39,10 +39,27 @@ PATTERNS = {
     }
 }
 
+# Precompile boundary-aware regexes so short tokens (e.g. "pin") do not
+# false-match inside unrelated words (e.g. "shopping", "opinion", "happening").
+COMPILED_PATTERNS = {
+    category: {
+        **config,
+        "matchers": [
+            (keyword, re.compile(rf"\b{re.escape(keyword)}\b", re.IGNORECASE))
+            for keyword in config["keywords"]
+        ],
+    }
+    for category, config in PATTERNS.items()
+}
+
 URL_PATTERN = re.compile(
     r"(?:https?://|www\.)[^\s<>\"']+",
     re.IGNORECASE
 )
+
+
+def _clean_extracted_url(raw_url: str) -> str:
+    return raw_url.rstrip(".,;:!?)\"'")
 
 
 def analyze_message(value: str) -> dict:
@@ -59,12 +76,12 @@ def analyze_message(value: str) -> dict:
 
     indicators = []
     score = 0
-    normalized = message.lower()
 
-    for category, config in PATTERNS.items():
+    for category, config in COMPILED_PATTERNS.items():
         matched = [
-            keyword for keyword in config["keywords"]
-            if keyword in normalized
+            keyword
+            for keyword, pattern in config["matchers"]
+            if pattern.search(message)
         ]
 
         if matched:
@@ -75,7 +92,14 @@ def analyze_message(value: str) -> dict:
                 "matched_terms": matched
             })
 
-    detected_urls = URL_PATTERN.findall(message)
+    raw_urls = URL_PATTERN.findall(message)
+    detected_urls = []
+    seen_urls = set()
+    for raw_url in raw_urls:
+        cleaned = _clean_extracted_url(raw_url)
+        if cleaned and cleaned not in seen_urls:
+            seen_urls.add(cleaned)
+            detected_urls.append(cleaned)
 
     if detected_urls:
         score += 15

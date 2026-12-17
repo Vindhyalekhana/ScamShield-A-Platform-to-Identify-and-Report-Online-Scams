@@ -43,7 +43,8 @@ def normalize_for_hash(input_type: str, value: str) -> str:
             if parsed.password:
                 auth += f":{parsed.password}"
             netloc = f"{auth}@{netloc}"
-        return urlunparse((scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment))
+        path = parsed.path or "/"
+        return urlunparse((scheme, netloc, path, parsed.params, parsed.query, parsed.fragment))
 
     if input_type == "phone":
         return re.sub(r"[\s().-]", "", cleaned)
@@ -232,16 +233,83 @@ def get_report(report_id: int):
     return dict(row) if row else None
 
 
-def get_reports(limit: int = 50):
+def get_reports(
+    limit: int = 50,
+    status: str | None = None,
+    input_type: str | None = None,
+):
+    clauses = []
+    params = []
+
+    if status is not None:
+        clauses.append("status = ?")
+        params.append(status)
+    if input_type is not None:
+        clauses.append("input_type = ?")
+        params.append(input_type)
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    params.append(limit)
+
     with get_connection() as connection:
-        rows = connection.execute("""
+        rows = connection.execute(f"""
             SELECT *
             FROM scam_reports
+            {where_sql}
             ORDER BY id DESC
             LIMIT ?
-        """, (limit,)).fetchall()
+        """, tuple(params)).fetchall()
 
     return [dict(row) for row in rows]
+
+
+def get_public_statistics():
+    """
+    Return privacy-safe aggregate report statistics using SQLite queries.
+    Never returns URLs, phone numbers, report reasons, or content hashes.
+    """
+    with get_connection() as connection:
+        status_rows = connection.execute("""
+            SELECT status, COUNT(*) AS total
+            FROM scam_reports
+            GROUP BY status
+        """).fetchall()
+
+        type_rows = connection.execute("""
+            SELECT input_type, COUNT(*) AS total
+            FROM scam_reports
+            GROUP BY input_type
+        """).fetchall()
+
+        date_rows = connection.execute("""
+            SELECT substr(created_at, 1, 10) AS report_date, COUNT(*) AS total
+            FROM scam_reports
+            GROUP BY report_date
+            ORDER BY report_date ASC
+        """).fetchall()
+
+    by_status = {"PENDING": 0, "CONFIRMED": 0, "REJECTED": 0}
+    for row in status_rows:
+        if row["status"] in by_status:
+            by_status[row["status"]] = row["total"]
+
+    by_type = {"url": 0, "phone": 0, "message": 0}
+    for row in type_rows:
+        if row["input_type"] in by_type:
+            by_type[row["input_type"]] = row["total"]
+
+    by_date = [
+        {"date": row["report_date"], "count": row["total"]}
+        for row in date_rows
+        if row["report_date"]
+    ]
+
+    return {
+        "total_reports": sum(by_status.values()),
+        "by_status": by_status,
+        "by_type": by_type,
+        "by_date": by_date,
+    }
 
 
 def get_reputation(input_type: str, value: str):
