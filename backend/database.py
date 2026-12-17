@@ -1,0 +1,302 @@
+import hashlib
+import re
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlparse, urlunparse
+
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DATABASE_PATH = BASE_DIR / "backend" / "scamshield.db"
+
+EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+LONG_DIGITS_RE = re.compile(r"\b\d{6,}\b")
+
+
+class DuplicateReportError(Exception):
+    """Raised when an active duplicate report already exists."""
+
+
+def normalize_for_hash(input_type: str, value: str) -> str:
+    """
+    Normalize input consistently for SHA-256 fingerprinting without
+    merging distinct URLs (paths/queries/non-default ports).
+    """
+    cleaned = value.strip()
+
+    if input_type == "url":
+        candidate = cleaned
+        if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", candidate):
+            candidate = "https://" + candidate
+        parsed = urlparse(candidate)
+        scheme = parsed.scheme.lower()
+        hostname = (parsed.hostname or "").lower()
+        port = parsed.port
+        if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
+            netloc = f"{hostname}:{port}"
+        else:
+            netloc = hostname
+        if parsed.username:
+            auth = parsed.username
+            if parsed.password:
+                auth += f":{parsed.password}"
+            netloc = f"{auth}@{netloc}"
+        return urlunparse((scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment))
+
+    if input_type == "phone":
+        return re.sub(r"[\s().-]", "", cleaned)
+
+    return cleaned
+
+
+def sanitize_reason(reason: str) -> str:
+    """Redact potential PII (emails and 6+ digit numbers) from public report reasons."""
+    sanitized = EMAIL_RE.sub("[REDACTED_EMAIL]", reason.strip())
+    sanitized = LONG_DIGITS_RE.sub("[REDACTED_NUMBER]", sanitized)
+    return sanitized
+
+
+def get_connection():
+    connection = sqlite3.connect(DATABASE_PATH)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def initialize_database():
+    DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+    with get_connection() as connection:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS scam_reports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                input_type TEXT NOT NULL
+                    CHECK(input_type IN ('url', 'phone', 'message')),
+                target_value TEXT,
+                content_hash TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'PENDING'
+                    CHECK(status IN ('PENDING', 'CONFIRMED', 'REJECTED')),
+                created_at TEXT NOT NULL
+            )
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_reports_type
+            ON scam_reports(input_type)
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_reports_hash
+            ON scam_reports(content_hash)
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_reports_status
+            ON scam_reports(status)
+        """)
+
+        connection.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_active_report
+            ON scam_reports(input_type, content_hash, reason)
+            WHERE status IN ('PENDING', 'CONFIRMED')
+        """)
+
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS moderation_audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                report_id INTEGER NOT NULL,
+                action TEXT NOT NULL
+                    CHECK(action IN ('CONFIRMED', 'REJECTED')),
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (report_id) REFERENCES scam_reports(id)
+            )
+        """)
+
+
+def create_report(input_type: str, value: str, reason: str):
+    normalized_value = normalize_for_hash(input_type, value)
+    content_hash = hashlib.sha256(
+        normalized_value.encode("utf-8")
+    ).hexdigest()
+
+    # Preserve display value for URL/phone; never persist raw message content.
+    target_value = (
+        value.strip()
+        if input_type in {"url", "phone"}
+        else None
+    )
+
+    cleaned_reason = sanitize_reason(reason)
+    created_at = datetime.now(timezone.utc).isoformat()
+
+    with get_connection() as connection:
+        existing = connection.execute("""
+            SELECT id
+            FROM scam_reports
+            WHERE input_type = ?
+              AND content_hash = ?
+              AND LOWER(reason) = LOWER(?)
+              AND status IN ('PENDING', 'CONFIRMED')
+            LIMIT 1
+        """, (input_type, content_hash, cleaned_reason)).fetchone()
+
+        if existing:
+            raise DuplicateReportError(
+                "An active report with the same target and reason already exists."
+            )
+
+        try:
+            cursor = connection.execute("""
+                INSERT INTO scam_reports (
+                    input_type,
+                    target_value,
+                    content_hash,
+                    reason,
+                    status,
+                    created_at
+                )
+                VALUES (?, ?, ?, ?, 'PENDING', ?)
+            """, (
+                input_type,
+                target_value,
+                content_hash,
+                cleaned_reason,
+                created_at
+            ))
+        except sqlite3.IntegrityError as exc:
+            raise DuplicateReportError(
+                "An active report with the same target and reason already exists."
+            ) from exc
+
+        report_id = cursor.lastrowid
+
+    return get_report(report_id)
+
+
+def get_report(report_id: int):
+    with get_connection() as connection:
+        row = connection.execute("""
+            SELECT *
+            FROM scam_reports
+            WHERE id = ?
+        """, (report_id,)).fetchone()
+
+    return dict(row) if row else None
+
+
+def get_reports(limit: int = 50):
+    with get_connection() as connection:
+        rows = connection.execute("""
+            SELECT *
+            FROM scam_reports
+            ORDER BY id DESC
+            LIMIT ?
+        """, (limit,)).fetchall()
+
+    return [dict(row) for row in rows]
+
+
+def get_reputation(input_type: str, value: str):
+    normalized_value = normalize_for_hash(input_type, value)
+    content_hash = hashlib.sha256(
+        normalized_value.encode("utf-8")
+    ).hexdigest()
+
+    with get_connection() as connection:
+        rows = connection.execute("""
+            SELECT status, COUNT(*) AS total
+            FROM scam_reports
+            WHERE input_type = ?
+              AND content_hash = ?
+            GROUP BY status
+        """, (input_type, content_hash)).fetchall()
+
+    counts = {
+        "PENDING": 0,
+        "CONFIRMED": 0,
+        "REJECTED": 0
+    }
+
+    for row in rows:
+        counts[row["status"]] = row["total"]
+
+    if counts["CONFIRMED"] > 0:
+        reputation = "COMMUNITY_FLAGGED"
+    elif counts["PENDING"] > 0:
+        reputation = "UNDER_REVIEW"
+    else:
+        reputation = "NO_REPORTS_FOUND"
+
+    return {
+        "input_type": input_type,
+        "reputation": reputation,
+        "total_reports": sum(counts.values()),
+        "pending_reports": counts["PENDING"],
+        "confirmed_reports": counts["CONFIRMED"],
+        "rejected_reports": counts["REJECTED"],
+        "disclaimer": (
+            "Community reports are evidence submitted by users. "
+            "They do not independently establish malicious activity."
+        )
+    }
+
+
+def update_report_status(report_id: int, status: str):
+    if status not in {"CONFIRMED", "REJECTED"}:
+        raise ValueError("Invalid report status.")
+
+    audit_timestamp = datetime.now(timezone.utc).isoformat()
+
+    with get_connection() as connection:
+        cursor = connection.execute("""
+            UPDATE scam_reports
+            SET status = ?
+            WHERE id = ?
+        """, (status, report_id))
+
+        if cursor.rowcount == 0:
+            return None
+
+        connection.execute("""
+            INSERT INTO moderation_audit_log (report_id, action, created_at)
+            VALUES (?, ?, ?)
+        """, (report_id, status, audit_timestamp))
+
+    return get_report(report_id)
+
+
+def get_report_statistics():
+    with get_connection() as connection:
+        rows = connection.execute("""
+            SELECT status, COUNT(*) AS total
+            FROM scam_reports
+            GROUP BY status
+        """).fetchall()
+
+    counts = {
+        "PENDING": 0,
+        "CONFIRMED": 0,
+        "REJECTED": 0
+    }
+
+    for row in rows:
+        counts[row["status"]] = row["total"]
+
+    return {
+        "total_reports": sum(counts.values()),
+        "pending_reports": counts["PENDING"],
+        "confirmed_reports": counts["CONFIRMED"],
+        "rejected_reports": counts["REJECTED"]
+    }
+
+
+def get_moderation_audit_logs(limit: int = 100):
+    with get_connection() as connection:
+        rows = connection.execute("""
+            SELECT id, report_id, action, created_at
+            FROM moderation_audit_log
+            ORDER BY id DESC
+            LIMIT ?
+        """, (limit,)).fetchall()
+
+    return [dict(row) for row in rows]

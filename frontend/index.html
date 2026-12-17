@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#101b32">
+    <title>ScamShield | Scam Intelligence Platform</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+<div class="app-layout">
+
+    <aside class="sidebar">
+        <div class="brand">
+            <div class="brand-icon">S</div>
+            <div>
+                <h2>ScamShield</h2>
+                <span>Digital Threat Intelligence</span>
+            </div>
+        </div>
+
+        <nav class="navigation">
+            <button class="nav-item active" data-section="dashboard">Dashboard</button>
+            <button class="nav-item" data-section="analyzer">Threat Analyzer</button>
+            <button class="nav-item" data-section="reports">Community Reports</button>
+            <button class="nav-item" data-section="admin">Admin Panel</button>
+        </nav>
+
+        <div class="sidebar-footer">
+            <span class="status-dot"></span>
+            <span>Detection API connected</span>
+        </div>
+    </aside>
+
+    <main class="main-content">
+
+        <header class="topbar">
+            <div>
+                <p class="eyebrow">SCAM INTELLIGENCE PLATFORM</p>
+                <h1 id="page-title">Dashboard</h1>
+            </div>
+            <div class="topbar-badge">MVP VERSION 1.0</div>
+        </header>
+
+        <!-- DASHBOARD -->
+        <section id="dashboard" class="page-section active">
+
+            <div class="welcome-card">
+                <div>
+                    <p class="eyebrow light">SECURITY OVERVIEW</p>
+                    <h2>Stay aware. Stay protected.</h2>
+                    <p>Identify suspicious digital activity through security indicators and community intelligence.</p>
+                    <button class="primary-button" data-go="analyzer">Analyse a threat</button>
+                </div>
+                <div class="shield-illustration">S</div>
+            </div>
+
+            <div class="section-heading">
+                <div>
+                    <h2>Community overview</h2>
+                    <p>Current reporting activity</p>
+                </div>
+                <button class="secondary-button" id="refresh-dashboard">Refresh data</button>
+            </div>
+
+            <div class="stats-grid">
+                <article class="stat-card">
+                    <span>Total reports</span>
+                    <strong id="stat-total">—</strong>
+                    <small>All submitted reports</small>
+                </article>
+
+                <article class="stat-card">
+                    <span>Pending review</span>
+                    <strong id="stat-pending">—</strong>
+                    <small>Awaiting moderation</small>
+                </article>
+
+                <article class="stat-card">
+                    <span>Confirmed reports</span>
+                    <strong id="stat-confirmed">—</strong>
+                    <small>Moderator confirmed</small>
+                </article>
+
+                <article class="stat-card">
+                    <span>Rejected reports</span>
+                    <strong id="stat-rejected">—</strong>
+                    <small>Rejected submissions</small>
+                </article>
+            </div>
+
+            <div class="content-card">
+                <div class="section-heading">
+                    <div>
+                        <h2>Recent community reports</h2>
+                        <p>Latest submitted reports</p>
+                    </div>
+                    <button class="text-button" data-go="reports">View all</button>
+                </div>
+                <div class="table-wrapper">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Report ID</th>
+                                <th>Type</th>
+                                <th>Target</th>
+                                <th>Status</th>
+                                <th>Submitted</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dashboard-reports">
+                            <tr><td colspan="5" class="empty-state">Loading reports...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+        </section>
+
+        <!-- ANALYZER -->
+        <section id="analyzer" class="page-section">
+
+            <div class="section-heading">
+                <div>
+                    <h2>Threat Analyzer</h2>
+                    <p>Inspect suspicious URLs, messages and phone numbers.</p>
+                </div>
+            </div>
+
+            <div class="content-card analyzer-card">
+                <form id="analyze-form">
+
+                    <label for="input-type">Select input type</label>
+                    <select id="input-type" required>
+                        <option value="url">Website URL</option>
+                        <option value="message">Suspicious message</option>
+                        <option value="phone">Phone number</option>
+                    </select>
+
+                    <label for="analyze-value">Enter the suspicious content</label>
+                    <textarea id="analyze-value" rows="5" maxlength="5000"
+                        placeholder="Enter a URL, message or phone number..." required></textarea>
+
+                    <button type="submit" class="primary-button" id="analyze-button">
+                        Analyse input
+                    </button>
+                </form>
+
+                <div id="analysis-result" class="result-container hidden" aria-live="polite">
+                    <div class="result-header">
+                        <div>
+                            <p class="eyebrow">ANALYSIS RESULT</p>
+                            <h2 id="result-level">—</h2>
+                        </div>
+                        <div class="score-circle" id="result-score">—</div>
+                    </div>
+
+                    <p id="result-message"></p>
+
+                    <div class="result-details">
+                        <h3>Local heuristic indicators</h3>
+                        <ul id="result-indicators"></ul>
+                    </div>
+
+                    <div id="external-intel-box" class="external-intel hidden">
+                        <div class="external-intel-header">
+                            <h3>External Threat Intelligence</h3>
+                            <span id="intel-status" class="status">—</span>
+                        </div>
+                        <p id="intel-provider" class="muted"></p>
+                        <p id="intel-message"></p>
+                        <div id="intel-details" class="intel-details hidden"></div>
+                        <p class="disclaimer" id="intel-disclaimer"></p>
+                    </div>
+
+                    <p class="disclaimer" id="result-disclaimer"></p>
+                </div>
+            </div>
+
+        </section>
+
+        <!-- COMMUNITY REPORTS -->
+        <section id="reports" class="page-section">
+
+            <div class="section-heading">
+                <div>
+                    <h2>Community Reports</h2>
+                    <p>Report suspicious digital activity and explore submissions.</p>
+                </div>
+            </div>
+
+            <div class="content-card">
+                <h3>Submit a report</h3>
+
+                <form id="report-form">
+                    <label for="report-type">Report type</label>
+                    <select id="report-type" required>
+                        <option value="url">Website URL</option>
+                        <option value="phone">Phone number</option>
+                        <option value="message">Suspicious message</option>
+                    </select>
+
+                    <label for="report-value">Reported content</label>
+                    <textarea id="report-value" rows="3" maxlength="5000"
+                        placeholder="Enter the suspicious content..." required></textarea>
+
+                    <label for="report-reason">Reason for reporting</label>
+                    <textarea id="report-reason" rows="2" minlength="5" maxlength="500"
+                        placeholder="Explain why you consider this suspicious..." required></textarea>
+
+                    <button type="submit" class="primary-button">Submit report</button>
+                </form>
+
+                <p class="disclaimer">
+                    Do not include passwords, OTPs, financial information or unnecessary personal data.
+                    Reports are initially marked as pending review.
+                </p>
+            </div>
+
+            <div class="content-card">
+                <div class="section-heading">
+                    <div>
+                        <h2>Submitted reports</h2>
+                        <p>Community reporting activity</p>
+                    </div>
+                    <button class="secondary-button" id="refresh-reports">Refresh</button>
+                </div>
+
+                <div class="table-wrapper">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>ID</th>
+                                <th>Type</th>
+                                <th>Target</th>
+                                <th>Reason</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody id="reports-table">
+                            <tr><td colspan="5" class="empty-state">Loading reports...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+        </section>
+
+        <!-- ADMIN -->
+        <section id="admin" class="page-section">
+
+            <div class="section-heading">
+                <div>
+                    <h2>Administration</h2>
+                    <p>Review and moderate community submissions.</p>
+                </div>
+            </div>
+
+            <div class="content-card" id="admin-login-card">
+                <h3>Administrator authentication</h3>
+                <p class="muted">Enter the configured administrator token to access moderation features.</p>
+
+                <form id="admin-login-form">
+                    <label for="admin-token">Admin token</label>
+                    <input type="password" id="admin-token" autocomplete="off"
+                        placeholder="Enter admin token" required>
+                    <button type="submit" class="primary-button">Authenticate</button>
+                </form>
+            </div>
+
+            <div id="admin-dashboard" class="hidden">
+
+                <div class="admin-toolbar">
+                    <h3>Pending submissions</h3>
+                    <button class="secondary-button" id="admin-logout">Logout</button>
+                </div>
+
+                <div class="content-card">
+                    <div class="table-wrapper">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Type</th>
+                                    <th>Target</th>
+                                    <th>Reason</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="admin-reports">
+                                <tr><td colspan="5" class="empty-state">Loading...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+            </div>
+
+        </section>
+
+        <footer class="footer">
+            <p>ScamShield © 2026 · Multi-Signal Scam Intelligence</p>
+            <p>Heuristic assessments are indicators, not proof of malicious activity.</p>
+        </footer>
+
+    </main>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="/js/app.js"></script>
+</body>
+</html>
