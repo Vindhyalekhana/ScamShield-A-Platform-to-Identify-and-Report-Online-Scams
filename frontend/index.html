@@ -66,6 +66,7 @@
                 </div>
             </div>
 
+            <p class="eyebrow section-group-label">COMMUNITY INTELLIGENCE</p>
             <div class="stats-grid">
                 <article class="stat-card">
                     <div class="stat-top">
@@ -202,6 +203,95 @@
                     </article>
                 </aside>
             </div>
+
+            <div class="section-divider">
+                <p class="eyebrow section-group-label">DETECTION ACTIVITY</p>
+                <p class="muted">Live scanner usage tracked via keyed HMAC-SHA256 fingerprints (separate from community reports).</p>
+            </div>
+
+            <div class="stats-grid">
+                <article class="stat-card">
+                    <div class="stat-top">
+                        <span class="stat-label">Total Scans</span>
+                        <span class="stat-tag">All</span>
+                    </div>
+                    <strong class="stat-value" id="scan-stat-total">—</strong>
+                    <small class="stat-meta">Completed Threat Analyzer checks</small>
+                </article>
+
+                <article class="stat-card">
+                    <div class="stat-top">
+                        <span class="stat-label">URL Scans</span>
+                        <span class="stat-tag tag-navy">URL</span>
+                    </div>
+                    <strong class="stat-value" id="scan-stat-url">—</strong>
+                    <small class="stat-meta">Website inspections</small>
+                </article>
+
+                <article class="stat-card">
+                    <div class="stat-top">
+                        <span class="stat-label">Phone Scans</span>
+                        <span class="stat-tag tag-teal">Phone</span>
+                    </div>
+                    <strong class="stat-value" id="scan-stat-phone">—</strong>
+                    <small class="stat-meta">Format &amp; reputation checks</small>
+                </article>
+
+                <article class="stat-card">
+                    <div class="stat-top">
+                        <span class="stat-label">Message Scans</span>
+                        <span class="stat-tag tag-amber">Message</span>
+                    </div>
+                    <strong class="stat-value" id="scan-stat-message">—</strong>
+                    <small class="stat-meta">Text &amp; embedded URL checks</small>
+                </article>
+            </div>
+
+            <div class="dashboard-grid">
+                <div class="dashboard-left">
+                    <div class="analytics-row">
+                        <article class="card chart-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Scan Risk Distribution</h3>
+                                    <p class="muted">Risk levels across completed scans</p>
+                                </div>
+                            </div>
+                            <div class="chart-wrap">
+                                <canvas id="scan-risk-chart" aria-label="Scan risk level distribution"></canvas>
+                                <p class="chart-fallback hidden" id="scan-risk-chart-fallback"></p>
+                            </div>
+                        </article>
+
+                        <article class="card chart-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Scan Trends</h3>
+                                    <p class="muted">Completed scans grouped by UTC date</p>
+                                </div>
+                            </div>
+                            <div class="chart-wrap">
+                                <canvas id="scan-trend-chart" aria-label="Scan trends over time"></canvas>
+                                <p class="chart-fallback hidden" id="scan-trend-chart-fallback"></p>
+                            </div>
+                        </article>
+                    </div>
+                </div>
+
+                <aside class="dashboard-right">
+                    <article class="card">
+                        <div class="card-header">
+                            <div>
+                                <h3>Recent Scan Activity</h3>
+                                <p class="muted">Anonymized scan metadata (no raw inputs)</p>
+                            </div>
+                        </div>
+                        <div class="investigation-list" id="recent-scans-list">
+                            <p class="empty-state">Loading scan activity...</p>
+                        </div>
+                    </article>
+                </aside>
+            </div>
         </section>
 
         <!-- THREAT ANALYZER -->
@@ -230,6 +320,9 @@
                             placeholder="https://example.com or http://192.168.1.10/login/verify" required></textarea>
 
                         <p class="field-error hidden" id="analyze-error"></p>
+                        <p class="analyze-loading hidden" id="analyze-loading" role="status" aria-live="polite">
+                            Analysing input and querying threat intelligence...
+                        </p>
 
                         <div class="form-actions">
                             <button type="submit" class="primary-button" id="analyze-button">
@@ -252,6 +345,11 @@
                             </div>
                         </div>
                         <div class="score-badge" id="result-score">—</div>
+                    </div>
+
+                    <div id="result-target-box" class="result-target-box hidden">
+                        <span class="result-target-label" id="result-target-label">Submitted Input</span>
+                        <code class="result-target-value" id="result-target-value">—</code>
                     </div>
 
                     <p id="result-message" class="result-summary"></p>

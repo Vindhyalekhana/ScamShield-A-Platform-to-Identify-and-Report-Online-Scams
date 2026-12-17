@@ -235,6 +235,16 @@ button {
     margin-bottom: 4px;
 }
 
+.section-group-label {
+    margin-bottom: 10px;
+}
+
+.section-divider {
+    margin: 26px 0 14px;
+    padding-top: 18px;
+    border-top: 1px solid var(--border);
+}
+
 .page-header h1 {
     font-size: 24px;
     font-weight: 700;
@@ -572,6 +582,41 @@ textarea {
     color: var(--red);
     font-size: 12px;
     font-weight: 500;
+}
+
+.analyze-loading {
+    color: var(--navy);
+    background: var(--navy-soft);
+    border-radius: 8px;
+    padding: 9px 12px;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.result-target-box {
+    margin-top: 14px;
+    padding: 10px 12px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    display: grid;
+    gap: 4px;
+}
+
+.result-target-label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+}
+
+.result-target-value {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 13px;
+    color: var(--text);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
 }
 
 /* ANALYZER */

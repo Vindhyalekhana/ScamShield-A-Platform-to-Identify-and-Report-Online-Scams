@@ -4,6 +4,7 @@ const $ = (selector) => document.querySelector(selector);
 
 let adminToken = null;
 let toastTimer = null;
+let activeAnalyzeRequestId = 0;
 const chartInstances = {};
 
 const SCANNER_CONFIG = {
@@ -334,7 +335,8 @@ function renderRecentInvestigations(reports) {
 
         const target = document.createElement("div");
         target.className = "investigation-target";
-        target.textContent = report.target_value || "Message (SHA-256 protected)";
+        target.textContent = report.target_value
+            || (report.status === "PENDING" ? "Pending moderation review" : "Message (SHA-256 protected)");
 
         const bottom = document.createElement("div");
         bottom.className = "investigation-bottom";
@@ -359,71 +361,266 @@ function renderRecentInvestigations(reports) {
 
 // DASHBOARD
 
-async function loadDashboard() {
-    try {
-        const [reportsData, publicStats, auditData] = await Promise.all([
-            apiRequest("/api/reports?limit=100"),
-            apiRequest("/api/statistics/public"),
-            adminToken
-                ? apiRequest("/api/admin/audit-logs?limit=100", {
-                    headers: { "X-Admin-Token": adminToken }
-                })
-                : Promise.resolve(null)
-        ]);
+function renderListMessage(listId, message) {
+    const list = $(`#${listId}`);
+    const li = document.createElement("li");
+    li.className = "empty-item";
+    li.textContent = message;
+    list.replaceChildren(li);
+}
 
-        const reports = reportsData.reports || [];
+
+function renderScanCharts(scanStats) {
+    const byRisk = scanStats.by_risk_level || {};
+    const riskLabels = Object.keys(byRisk);
+    const riskValues = riskLabels.map(k => byRisk[k]);
+    const colorMap = {
+        MINIMAL: "#15803D",
+        LOW: "#159C9A",
+        MEDIUM: "#EAB308",
+        HIGH: "#EA580C",
+        CRITICAL: "#DC2626",
+        UNKNOWN: "#68778A"
+    };
+
+    renderChart(
+        "scan-risk-chart",
+        "scan-risk-chart-fallback",
+        {
+            type: "doughnut",
+            data: {
+                labels: riskLabels.length ? riskLabels : ["No scans"],
+                datasets: [{
+                    data: riskValues.length ? riskValues : [0],
+                    backgroundColor: riskLabels.length
+                        ? riskLabels.map(l => colorMap[l] || "#193B65")
+                        : ["#E5EAF0"],
+                    borderWidth: 0
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { position: "bottom" } }
+            }
+        },
+        riskLabels.length
+            ? riskLabels.map((l, i) => `${l}: ${riskValues[i]}`).join(" | ")
+            : "No scan risk data yet."
+    );
+
+    const byDate = scanStats.by_date || [];
+    const dates = byDate.map(d => d.date);
+    const counts = byDate.map(d => d.count);
+
+    renderChart(
+        "scan-trend-chart",
+        "scan-trend-chart-fallback",
+        {
+            type: "bar",
+            data: {
+                labels: dates.length ? dates : ["No scans"],
+                datasets: [{
+                    label: "Scans",
+                    data: counts.length ? counts : [0],
+                    backgroundColor: "#159C9A",
+                    borderRadius: 6
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+            }
+        },
+        dates.length
+            ? dates.map((d, i) => `${d}: ${counts[i]}`).join(" | ")
+            : "No scan trend data yet."
+    );
+}
+
+
+function renderRecentScans(scans) {
+    const container = $("#recent-scans-list");
+    const recent = scans.slice(0, 5);
+
+    if (!recent.length) {
+        const empty = document.createElement("p");
+        empty.className = "empty-state";
+        empty.textContent = "No scans recorded yet.";
+        container.replaceChildren(empty);
+        return;
+    }
+
+    const cards = recent.map(scan => {
+        const item = document.createElement("div");
+        item.className = "investigation-item";
+
+        const top = document.createElement("div");
+        top.className = "investigation-top";
+
+        const idSpan = document.createElement("span");
+        idSpan.className = "investigation-id";
+        idSpan.textContent = `#${scan.id} · ${scan.input_type.toUpperCase()}`;
+
+        const riskBadge = document.createElement("span");
+        riskBadge.className = `risk-pill risk-${scan.risk_level || "UNKNOWN"}`;
+        riskBadge.textContent = scan.risk_level || "UNKNOWN";
+
+        top.append(idSpan, riskBadge);
+
+        const bottom = document.createElement("div");
+        bottom.className = "investigation-bottom";
+
+        const scoreSpan = document.createElement("span");
+        scoreSpan.textContent = scan.risk_score === null || scan.risk_score === undefined
+            ? "Score: N/A"
+            : `Score: ${scan.risk_score}/100`;
+
+        const dateSpan = document.createElement("span");
+        dateSpan.textContent = formatDate(scan.created_at);
+
+        bottom.append(scoreSpan, dateSpan);
+        item.append(top, bottom);
+        return item;
+    });
+
+    container.replaceChildren(...cards);
+}
+
+
+async function loadDetectionActivity() {
+    const [scanStatsRes, recentScansRes] = await Promise.allSettled([
+        apiRequest("/api/statistics/scans"),
+        apiRequest("/api/scans/recent?limit=10")
+    ]);
+
+    if (scanStatsRes.status === "fulfilled" && scanStatsRes.value) {
+        const s = scanStatsRes.value;
+        const byType = s.by_type || { url: 0, phone: 0, message: 0 };
+        $("#scan-stat-total").textContent = String(s.total_scans ?? 0);
+        $("#scan-stat-url").textContent = String(byType.url ?? 0);
+        $("#scan-stat-phone").textContent = String(byType.phone ?? 0);
+        $("#scan-stat-message").textContent = String(byType.message ?? 0);
+        renderScanCharts(s);
+    } else {
+        $("#scan-stat-total").textContent = "Error";
+        $("#scan-stat-url").textContent = "Error";
+        $("#scan-stat-phone").textContent = "Error";
+        $("#scan-stat-message").textContent = "Error";
+        renderScanCharts({ by_risk_level: {}, by_date: [] });
+    }
+
+    const recentContainer = $("#recent-scans-list");
+    if (recentScansRes.status === "fulfilled" && recentScansRes.value) {
+        const scans = Array.isArray(recentScansRes.value.scans) ? recentScansRes.value.scans : [];
+        renderRecentScans(scans);
+    } else {
+        const err = document.createElement("p");
+        err.className = "empty-state";
+        err.textContent = recentScansRes.reason?.message || "Failed to load recent scans.";
+        recentContainer.replaceChildren(err);
+    }
+}
+
+
+async function loadDashboard() {
+    const [reportsRes, statsRes, auditRes] = await Promise.allSettled([
+        apiRequest("/api/reports?limit=100"),
+        apiRequest("/api/statistics/public"),
+        adminToken
+            ? apiRequest("/api/admin/audit-logs?limit=100", {
+                headers: { "X-Admin-Token": adminToken }
+            })
+            : Promise.resolve(null)
+    ]);
+
+    if (statsRes.status === "fulfilled" && statsRes.value) {
+        const publicStats = statsRes.value;
         const activeCounts = publicStats.by_status || { PENDING: 0, CONFIRMED: 0, REJECTED: 0 };
 
-        $("#stat-total").textContent = publicStats.total_reports;
+        $("#stat-total").textContent = String(publicStats.total_reports ?? 0);
         $("#stat-total-meta").textContent = "All submitted reports";
-        $("#stat-confirmed").textContent = activeCounts.CONFIRMED;
-        $("#stat-pending").textContent = activeCounts.PENDING;
-
-        const bcContainer = $("#dashboard-blockchain-activity");
-        if (auditData) {
-            const logs = auditData.audit_logs || [];
-            const anchoredCount = logs.filter(e => e.anchor_status === "ANCHORED").length;
-            $("#stat-anchored").textContent = anchoredCount;
-            $("#stat-anchored-meta").textContent = `Out of ${logs.length} audit event(s)`;
-
-            if (!logs.length) {
-                const empty = document.createElement("p");
-                empty.className = "empty-state";
-                empty.textContent = "No moderation audit events yet.";
-                bcContainer.replaceChildren(empty);
-            } else {
-                const items = logs.slice(0, 4).map(entry => {
-                    const row = document.createElement("div");
-                    row.className = "indicator-item";
-
-                    const label = document.createElement("span");
-                    label.className = "indicator-target";
-                    label.textContent = `Event #${entry.id} (${entry.action})`;
-
-                    row.append(label, makeStatus(entry.anchor_status || "PENDING"));
-                    return row;
-                });
-                const list = document.createElement("div");
-                list.className = "indicator-list";
-                list.append(...items);
-                bcContainer.replaceChildren(list);
-            }
-        } else {
-            $("#stat-anchored").textContent = "—";
-            $("#stat-anchored-meta").textContent = "Authenticate as admin to load";
-            const msg = document.createElement("p");
-            msg.className = "empty-state";
-            msg.textContent = "Authenticate in Admin Panel to inspect live audit anchors.";
-            bcContainer.replaceChildren(msg);
-        }
-
+        $("#stat-confirmed").textContent = String(activeCounts.CONFIRMED ?? 0);
+        $("#stat-pending").textContent = String(activeCounts.PENDING ?? 0);
         renderDashboardCharts(publicStats);
+    } else {
+        $("#stat-total").textContent = "Error";
+        $("#stat-total-meta").textContent = "Unable to load statistics";
+        $("#stat-confirmed").textContent = "Error";
+        $("#stat-pending").textContent = "Error";
+        renderDashboardCharts({
+            by_status: { CONFIRMED: 0, PENDING: 0, REJECTED: 0 },
+            by_type: { url: 0, phone: 0, message: 0 },
+            by_date: []
+        });
+        showToast(statsRes.reason?.message || "Failed to load dashboard statistics.");
+    }
+
+    if (reportsRes.status === "fulfilled" && reportsRes.value) {
+        const reports = Array.isArray(reportsRes.value.reports) ? reportsRes.value.reports : [];
         renderTopTargets("top-urls-list", reports, "url");
         renderTopTargets("top-phones-list", reports, "phone");
         renderRecentInvestigations(reports);
-    } catch (error) {
-        showToast(error.message);
+    } else {
+        const errText = reportsRes.reason?.message || "Failed to load recent reports.";
+        renderListMessage("top-urls-list", "Unable to load URL reports.");
+        renderListMessage("top-phones-list", "Unable to load phone reports.");
+        const invContainer = $("#recent-investigations");
+        const errNode = document.createElement("p");
+        errNode.className = "empty-state";
+        errNode.textContent = errText;
+        invContainer.replaceChildren(errNode);
+        showToast(errText);
     }
+
+    const bcContainer = $("#dashboard-blockchain-activity");
+    if (!adminToken) {
+        $("#stat-anchored").textContent = "—";
+        $("#stat-anchored-meta").textContent = "Authenticate as admin to load";
+        const msg = document.createElement("p");
+        msg.className = "empty-state";
+        msg.textContent = "Authenticate in Admin Panel to inspect live audit anchors.";
+        bcContainer.replaceChildren(msg);
+    } else if (auditRes.status === "fulfilled" && auditRes.value) {
+        const logs = auditRes.value.audit_logs || [];
+        const anchoredCount = logs.filter(e => e.anchor_status === "ANCHORED").length;
+        $("#stat-anchored").textContent = String(anchoredCount);
+        $("#stat-anchored-meta").textContent = `Out of ${logs.length} audit event(s)`;
+
+        if (!logs.length) {
+            const empty = document.createElement("p");
+            empty.className = "empty-state";
+            empty.textContent = "No moderation audit events yet.";
+            bcContainer.replaceChildren(empty);
+        } else {
+            const items = logs.slice(0, 4).map(entry => {
+                const row = document.createElement("div");
+                row.className = "indicator-item";
+
+                const label = document.createElement("span");
+                label.className = "indicator-target";
+                label.textContent = `Event #${entry.id} (${entry.action})`;
+
+                row.append(label, makeStatus(entry.anchor_status || "PENDING"));
+                return row;
+            });
+            const list = document.createElement("div");
+            list.className = "indicator-list";
+            list.append(...items);
+            bcContainer.replaceChildren(list);
+        }
+    } else {
+        $("#stat-anchored").textContent = "Error";
+        $("#stat-anchored-meta").textContent = "Unable to load audit logs";
+        const errNode = document.createElement("p");
+        errNode.className = "empty-state";
+        errNode.textContent = auditRes.reason?.message || "Failed to load audit logs.";
+        bcContainer.replaceChildren(errNode);
+    }
+
+    await loadDetectionActivity();
 }
 
 
@@ -431,6 +628,7 @@ async function loadDashboard() {
 
 document.querySelectorAll(".scanner-tab").forEach(tab => {
     tab.addEventListener("click", () => {
+        activeAnalyzeRequestId += 1;
         const mode = tab.dataset.scanner;
         document.querySelectorAll(".scanner-tab").forEach(btn => {
             const active = btn === tab;
@@ -442,15 +640,156 @@ document.querySelectorAll(".scanner-tab").forEach(tab => {
         $("#analyze-label").textContent = SCANNER_CONFIG[mode].label;
         $("#analyze-value").placeholder = SCANNER_CONFIG[mode].placeholder;
         $("#analyze-button").textContent = SCANNER_CONFIG[mode].button;
+        $("#analyze-button").disabled = false;
         $("#analyze-error").classList.add("hidden");
+        $("#analyze-loading").classList.add("hidden");
+        $("#analysis-result").classList.add("hidden");
     });
 });
 
 $("#analyze-clear").addEventListener("click", () => {
+    activeAnalyzeRequestId += 1;
     $("#analyze-value").value = "";
     $("#analyze-error").classList.add("hidden");
+    $("#analyze-loading").classList.add("hidden");
     $("#analysis-result").classList.add("hidden");
+    $("#analyze-button").disabled = false;
+    $("#analyze-button").textContent = SCANNER_CONFIG[$("#input-type").value].button;
 });
+
+function renderAnalysisResult(inputType, submittedValue, result, reputation) {
+    const container = $("#analysis-result");
+    container.classList.remove("hidden");
+
+    const riskLevel = result?.risk_level || "UNKNOWN";
+    $("#result-level").textContent = riskLevel;
+    const badge = $("#result-risk-badge");
+    badge.className = `risk-pill risk-${riskLevel}`;
+    badge.textContent = riskLevel;
+
+    const score = result?.risk_score;
+    $("#result-score").textContent =
+        score === null || score === undefined ? "N/A" : `${score}/100`;
+
+    const targetBox = $("#result-target-box");
+    const typeLabels = {
+        url: "Submitted URL",
+        phone: "Submitted Phone Number",
+        message: "Submitted Message"
+    };
+    $("#result-target-label").textContent = typeLabels[inputType] || "Submitted Input";
+    const normalized = result?.normalized_url || result?.normalized_number;
+    const displayTarget = normalized && normalized !== submittedValue
+        ? `${submittedValue} (normalized: ${normalized})`
+        : submittedValue;
+    $("#result-target-value").textContent = displayTarget || "—";
+    targetBox.classList.remove("hidden");
+
+    const baseMessage = result?.message || "Analysis completed.";
+    $("#result-message").textContent = result?.score_breakdown
+        ? `${baseMessage} (Local: ${result.score_breakdown.local_score}, External: ${result.score_breakdown.external_score})`
+        : baseMessage;
+
+    const list = $("#result-indicators");
+    list.replaceChildren();
+    const indicators = Array.isArray(result?.indicators) ? result.indicators : [];
+
+    if (!indicators.length) {
+        const item = document.createElement("li");
+        item.textContent = result?.valid === false
+            ? "Input did not pass format validation."
+            : "No indicators returned by the current checks.";
+        list.appendChild(item);
+    } else {
+        indicators.forEach(indicator => {
+            const item = document.createElement("li");
+            const description = indicator.description || indicator.category || "Indicator";
+            const terms = Array.isArray(indicator.matched_terms) ? indicator.matched_terms : [];
+            const sourceLabel = indicator.signal_source === "external_intelligence"
+                ? "External"
+                : "Local";
+            const points = typeof indicator.score_contribution === "number"
+                ? ` [+${indicator.score_contribution}]`
+                : "";
+
+            const baseText = terms.length
+                ? `${description} Matched: ${terms.join(", ")}`
+                : description;
+            item.textContent = `[${sourceLabel}]${points} ${baseText}`;
+            list.appendChild(item);
+        });
+    }
+
+    const repBox = $("#community-rep-box");
+    if (reputation) {
+        repBox.classList.remove("hidden");
+        const repStatus = $("#rep-status");
+        const repName = reputation.reputation || "NO_REPORTS_FOUND";
+        repStatus.className = `status status-${repName}`;
+        repStatus.textContent = repName;
+        const confText = typeof reputation.confidence_score === "number"
+            ? ` · Confidence: ${reputation.confidence_score}/100 (${reputation.confidence_level || "NONE"})`
+            : "";
+        $("#rep-summary").textContent =
+            `Total reports: ${reputation.total_reports ?? 0} ` +
+            `(Confirmed: ${reputation.confirmed_reports ?? 0}, Pending: ${reputation.pending_reports ?? 0}, Rejected: ${reputation.rejected_reports ?? 0})${confText}`;
+    } else {
+        repBox.classList.add("hidden");
+    }
+
+    const intelBox = $("#external-intel-box");
+    const intel = result?.external_intelligence;
+
+    if (intel) {
+        intelBox.classList.remove("hidden");
+        const intelStatus = $("#intel-status");
+        const statusCode = intel.status || "UNAVAILABLE";
+        intelStatus.className = `status status-${statusCode}`;
+        intelStatus.textContent = statusCode;
+        const scopeLabel = intel.scope ? ` (${intel.scope})` : "";
+        const cacheLabel = intel.cached
+            ? ` · Cached at ${formatDate(intel.cached_at)} (checked ${formatDate(intel.checked_at)})`
+            : (intel.checked_at ? ` · Checked ${formatDate(intel.checked_at)}` : "");
+        $("#intel-provider").textContent =
+            `Provider: ${intel.provider || "URLhaus"}${scopeLabel}${cacheLabel}`;
+
+        const statusMessages = {
+            FOUND: "Malware-distribution URL match found in URLhaus.",
+            NOT_FOUND: "No malware record found in URLhaus.",
+            UNAVAILABLE: "URLhaus lookup is currently unavailable. Local heuristic assessment was still completed.",
+            NOT_CONFIGURED: "URLhaus API key is not configured on the backend. Local heuristic assessment was still completed."
+        };
+        $("#intel-message").textContent = statusMessages[statusCode] || intel.message || "";
+
+        const detailsEl = $("#intel-details");
+        detailsEl.replaceChildren();
+
+        if (statusCode === "FOUND") {
+            detailsEl.classList.remove("hidden");
+            const fields = [
+                ["Threat", intel.threat || "Unknown"],
+                ["URL Status", intel.url_status || "Unknown"],
+                ["Date Added", intel.date_added || "Unknown"],
+                ["Tags", Array.isArray(intel.tags) && intel.tags.length ? intel.tags.join(", ") : "None"]
+            ];
+            fields.forEach(([label, val]) => {
+                const line = document.createElement("div");
+                line.textContent = `${label}: ${val}`;
+                detailsEl.appendChild(line);
+            });
+        } else {
+            detailsEl.classList.add("hidden");
+        }
+
+        $("#intel-disclaimer").textContent =
+            "Absence from URLhaus does not establish that a URL is safe or free of phishing.";
+    } else {
+        intelBox.classList.add("hidden");
+    }
+
+    $("#result-disclaimer").textContent =
+        result?.disclaimer || "This result is not proof of malicious activity.";
+}
 
 $("#analyze-form").addEventListener("submit", async event => {
     event.preventDefault();
@@ -459,6 +798,7 @@ $("#analyze-form").addEventListener("submit", async event => {
     const inputType = $("#input-type").value;
     const value = $("#analyze-value").value.trim();
     const errorEl = $("#analyze-error");
+    const loadingEl = $("#analyze-loading");
 
     if (!value) {
         errorEl.textContent = "Please enter a value to analyse.";
@@ -466,7 +806,10 @@ $("#analyze-form").addEventListener("submit", async event => {
         return;
     }
 
+    const requestId = ++activeAnalyzeRequestId;
     errorEl.classList.add("hidden");
+    $("#analysis-result").classList.add("hidden");
+    loadingEl.classList.remove("hidden");
     button.disabled = true;
     button.textContent = "Analysing...";
 
@@ -477,131 +820,32 @@ $("#analyze-form").addEventListener("submit", async event => {
             body: JSON.stringify({ input_type: inputType, value })
         });
 
+        if (requestId !== activeAnalyzeRequestId) return;
+
         let reputation = null;
-        if (result.valid) {
+        if (result && result.valid) {
             reputation = await apiRequest(
                 `/api/reputation/${encodeURIComponent(inputType)}?value=${encodeURIComponent(value)}`
             ).catch(() => null);
         }
 
-        const container = $("#analysis-result");
-        container.classList.remove("hidden");
+        if (requestId !== activeAnalyzeRequestId) return;
 
-        $("#result-level").textContent = result.risk_level;
-        const badge = $("#result-risk-badge");
-        badge.className = `risk-pill risk-${result.risk_level}`;
-        badge.textContent = result.risk_level;
-
-        $("#result-score").textContent =
-            result.risk_score === null ? "N/A" : `${result.risk_score}/100`;
-
-        $("#result-message").textContent = result.score_breakdown
-            ? `${result.message} (Local: ${result.score_breakdown.local_score}, External: ${result.score_breakdown.external_score})`
-            : result.message;
-
-        const list = $("#result-indicators");
-        list.replaceChildren();
-
-        if (!result.indicators.length) {
-            const item = document.createElement("li");
-            item.textContent = "No indicators returned by the current checks.";
-            list.appendChild(item);
-        } else {
-            result.indicators.forEach(indicator => {
-                const item = document.createElement("li");
-                const description = indicator.description || indicator.category;
-                const terms = indicator.matched_terms || [];
-                const sourceLabel = indicator.signal_source === "external_intelligence"
-                    ? "External"
-                    : "Local";
-                const points = typeof indicator.score_contribution === "number"
-                    ? ` [+${indicator.score_contribution}]`
-                    : "";
-
-                const baseText = terms.length
-                    ? `${description} Matched: ${terms.join(", ")}`
-                    : description;
-                item.textContent = `[${sourceLabel}]${points} ${baseText}`;
-                list.appendChild(item);
-            });
-        }
-
-        const repBox = $("#community-rep-box");
-        if (reputation) {
-            repBox.classList.remove("hidden");
-            const repStatus = $("#rep-status");
-            repStatus.className = `status status-${reputation.reputation}`;
-            repStatus.textContent = reputation.reputation;
-            const confText = typeof reputation.confidence_score === "number"
-                ? ` · Confidence: ${reputation.confidence_score}/100 (${reputation.confidence_level})`
-                : "";
-            $("#rep-summary").textContent =
-                `Total reports: ${reputation.total_reports} ` +
-                `(Confirmed: ${reputation.confirmed_reports}, Pending: ${reputation.pending_reports}, Rejected: ${reputation.rejected_reports})${confText}`;
-        } else {
-            repBox.classList.add("hidden");
-        }
-
-        const intelBox = $("#external-intel-box");
-        const intel = result.external_intelligence;
-
-        if (intel) {
-            intelBox.classList.remove("hidden");
-            const intelStatus = $("#intel-status");
-            intelStatus.className = `status status-${intel.status}`;
-            intelStatus.textContent = intel.status;
-            const scopeLabel = intel.scope ? ` (${intel.scope})` : "";
-            const cacheLabel = intel.cached
-                ? ` · Cached at ${formatDate(intel.cached_at)} (checked ${formatDate(intel.checked_at)})`
-                : (intel.checked_at ? ` · Checked ${formatDate(intel.checked_at)}` : "");
-            $("#intel-provider").textContent =
-                `Provider: ${intel.provider || "URLhaus"}${scopeLabel}${cacheLabel}`;
-
-            const statusMessages = {
-                FOUND: "Malware-distribution URL match found in URLhaus.",
-                NOT_FOUND: "No malware record found in URLhaus.",
-                UNAVAILABLE: "URLhaus lookup is currently unavailable. Local heuristic assessment was still completed.",
-                NOT_CONFIGURED: "URLhaus API key is not configured on the backend. Local heuristic assessment was still completed."
-            };
-            $("#intel-message").textContent = statusMessages[intel.status] || intel.message || "";
-
-            const detailsEl = $("#intel-details");
-            detailsEl.replaceChildren();
-
-            if (intel.status === "FOUND") {
-                detailsEl.classList.remove("hidden");
-                const fields = [
-                    ["Threat", intel.threat || "Unknown"],
-                    ["URL Status", intel.url_status || "Unknown"],
-                    ["Date Added", intel.date_added || "Unknown"],
-                    ["Tags", intel.tags && intel.tags.length ? intel.tags.join(", ") : "None"]
-                ];
-                fields.forEach(([label, val]) => {
-                    const line = document.createElement("div");
-                    line.textContent = `${label}: ${val}`;
-                    detailsEl.appendChild(line);
-                });
-            } else {
-                detailsEl.classList.add("hidden");
-            }
-
-            $("#intel-disclaimer").textContent =
-                "Absence from URLhaus does not establish that a URL is safe or free of phishing.";
-        } else {
-            intelBox.classList.add("hidden");
-        }
-
-        $("#result-disclaimer").textContent =
-            result.disclaimer || "This result is not proof of malicious activity.";
-
+        renderAnalysisResult(inputType, value, result, reputation);
+        loadDetectionActivity();
         showToast("Analysis completed.");
     } catch (error) {
+        if (requestId !== activeAnalyzeRequestId) return;
+        $("#analysis-result").classList.add("hidden");
         errorEl.textContent = error.message;
         errorEl.classList.remove("hidden");
         showToast(error.message);
     } finally {
-        button.disabled = false;
-        button.textContent = SCANNER_CONFIG[inputType].button;
+        if (requestId === activeAnalyzeRequestId) {
+            loadingEl.classList.add("hidden");
+            button.disabled = false;
+            button.textContent = SCANNER_CONFIG[inputType].button;
+        }
     }
 });
 
@@ -682,7 +926,8 @@ async function loadReports() {
             return makeRow([
                 `#${report.id}`,
                 report.input_type.toUpperCase(),
-                report.target_value || "Message (SHA-256 protected)",
+                report.target_value
+                    || (report.status === "PENDING" ? "Pending moderation review" : "Message (SHA-256 protected)"),
                 report.reason,
                 makeStatus(report.status),
                 viewBtn
@@ -847,9 +1092,11 @@ async function loadAdminReports() {
     if (!adminToken) return;
 
     try {
-        const data = await apiRequest("/api/reports?limit=100");
+        const data = await apiRequest("/api/admin/reports?limit=100&status=PENDING", {
+            headers: { "X-Admin-Token": adminToken }
+        });
         const tbody = $("#admin-reports");
-        const pending = data.reports.filter(report => report.status === "PENDING");
+        const pending = data.reports || [];
 
         if (!pending.length) {
             showEmpty(tbody, "No pending reports to review.", 5);
