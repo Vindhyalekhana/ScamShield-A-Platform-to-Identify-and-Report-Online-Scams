@@ -495,7 +495,9 @@ $("#analyze-form").addEventListener("submit", async event => {
         $("#result-score").textContent =
             result.risk_score === null ? "N/A" : `${result.risk_score}/100`;
 
-        $("#result-message").textContent = result.message;
+        $("#result-message").textContent = result.score_breakdown
+            ? `${result.message} (Local: ${result.score_breakdown.local_score}, External: ${result.score_breakdown.external_score})`
+            : result.message;
 
         const list = $("#result-indicators");
         list.replaceChildren();
@@ -509,10 +511,17 @@ $("#analyze-form").addEventListener("submit", async event => {
                 const item = document.createElement("li");
                 const description = indicator.description || indicator.category;
                 const terms = indicator.matched_terms || [];
+                const sourceLabel = indicator.signal_source === "external_intelligence"
+                    ? "External"
+                    : "Local";
+                const points = typeof indicator.score_contribution === "number"
+                    ? ` [+${indicator.score_contribution}]`
+                    : "";
 
-                item.textContent = terms.length
+                const baseText = terms.length
                     ? `${description} Matched: ${terms.join(", ")}`
                     : description;
+                item.textContent = `[${sourceLabel}]${points} ${baseText}`;
                 list.appendChild(item);
             });
         }
@@ -523,9 +532,12 @@ $("#analyze-form").addEventListener("submit", async event => {
             const repStatus = $("#rep-status");
             repStatus.className = `status status-${reputation.reputation}`;
             repStatus.textContent = reputation.reputation;
+            const confText = typeof reputation.confidence_score === "number"
+                ? ` · Confidence: ${reputation.confidence_score}/100 (${reputation.confidence_level})`
+                : "";
             $("#rep-summary").textContent =
                 `Total reports: ${reputation.total_reports} ` +
-                `(Confirmed: ${reputation.confirmed_reports}, Pending: ${reputation.pending_reports}, Rejected: ${reputation.rejected_reports})`;
+                `(Confirmed: ${reputation.confirmed_reports}, Pending: ${reputation.pending_reports}, Rejected: ${reputation.rejected_reports})${confText}`;
         } else {
             repBox.classList.add("hidden");
         }
@@ -538,7 +550,12 @@ $("#analyze-form").addEventListener("submit", async event => {
             const intelStatus = $("#intel-status");
             intelStatus.className = `status status-${intel.status}`;
             intelStatus.textContent = intel.status;
-            $("#intel-provider").textContent = `Provider: ${intel.provider || "URLhaus"}`;
+            const scopeLabel = intel.scope ? ` (${intel.scope})` : "";
+            const cacheLabel = intel.cached
+                ? ` · Cached at ${formatDate(intel.cached_at)} (checked ${formatDate(intel.checked_at)})`
+                : (intel.checked_at ? ` · Checked ${formatDate(intel.checked_at)}` : "");
+            $("#intel-provider").textContent =
+                `Provider: ${intel.provider || "URLhaus"}${scopeLabel}${cacheLabel}`;
 
             const statusMessages = {
                 FOUND: "Malware-distribution URL match found in URLhaus.",
@@ -633,8 +650,11 @@ $("#reputation-form").addEventListener("submit", async event => {
         badge.className = `status status-${rep.reputation}`;
         badge.textContent = rep.reputation;
 
+        const confText = typeof rep.confidence_score === "number"
+            ? ` | Confidence: ${rep.confidence_score}/100 (${rep.confidence_level})`
+            : "";
         $("#rep-lookup-counts").textContent =
-            `Total: ${rep.total_reports} | Confirmed: ${rep.confirmed_reports} | Pending: ${rep.pending_reports} | Rejected: ${rep.rejected_reports}`;
+            `Total: ${rep.total_reports} | Confirmed: ${rep.confirmed_reports} | Pending: ${rep.pending_reports} | Rejected: ${rep.rejected_reports}${confText}`;
         $("#rep-lookup-disclaimer").textContent = rep.disclaimer || "";
     } catch (error) {
         showToast(error.message);
@@ -688,7 +708,8 @@ async function openReportDetail(reportId) {
             ["Content Hash", report.content_hash],
             ["Reason", report.reason],
             ["Status", report.status],
-            ["Created At", report.created_at]
+            ["Created At", report.created_at],
+            ["Moderated At", report.moderated_at || "Not yet moderated"]
         ];
 
         const rows = fields.map(([label, val]) => {

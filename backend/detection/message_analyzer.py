@@ -89,7 +89,9 @@ def analyze_message(value: str) -> dict:
             indicators.append({
                 "category": category,
                 "description": config["description"],
-                "matched_terms": matched
+                "matched_terms": matched,
+                "score_contribution": config["score"],
+                "signal_source": "local_heuristic",
             })
 
     raw_urls = URL_PATTERN.findall(message)
@@ -106,7 +108,9 @@ def analyze_message(value: str) -> dict:
         indicators.append({
             "category": "embedded_url",
             "description": "Message contains one or more URLs.",
-            "matched_terms": detected_urls
+            "matched_terms": detected_urls,
+            "score_contribution": 15,
+            "signal_source": "local_heuristic",
         })
 
     score = min(score, 100)

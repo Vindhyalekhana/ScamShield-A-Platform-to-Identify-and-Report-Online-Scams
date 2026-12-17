@@ -1,0 +1,128 @@
+[
+  {
+    "id": "url_benign_1",
+    "input_type": "url",
+    "value": "https://example.com/about",
+    "expected_suspicious": false,
+    "category": "benign_url"
+  },
+  {
+    "id": "url_benign_2",
+    "input_type": "url",
+    "value": "https://docs.python.org/3/library/re.html",
+    "expected_suspicious": false,
+    "category": "benign_url"
+  },
+  {
+    "id": "url_benign_3",
+    "input_type": "url",
+    "value": "https://github.com/fastapi/fastapi",
+    "expected_suspicious": false,
+    "category": "benign_url"
+  },
+  {
+    "id": "url_benign_4",
+    "input_type": "url",
+    "value": "https://www.wikipedia.org/wiki/Computer_security",
+    "expected_suspicious": false,
+    "category": "benign_url"
+  },
+  {
+    "id": "url_scam_ip_1",
+    "input_type": "url",
+    "value": "http://192.168.1.10/login/verify",
+    "expected_suspicious": true,
+    "category": "ip_phishing"
+  },
+  {
+    "id": "url_scam_ip_2",
+    "input_type": "url",
+    "value": "http://203.0.113.45:8080/banking/update/account",
+    "expected_suspicious": true,
+    "category": "ip_phishing"
+  },
+  {
+    "id": "url_scam_punycode_1",
+    "input_type": "url",
+    "value": "http://xn--p1ai.secure-bank.example/login/verify",
+    "expected_suspicious": true,
+    "category": "phishing"
+  },
+  {
+    "id": "url_scam_creds_1",
+    "input_type": "url",
+    "value": "http://user:pass@phish-portal.example/wallet/claim/verify",
+    "expected_suspicious": true,
+    "category": "phishing"
+  },
+  {
+    "id": "url_scam_shortener_1",
+    "input_type": "url",
+    "value": "http://bit.ly/verify-kyc-account",
+    "expected_suspicious": true,
+    "category": "phishing"
+  },
+  {
+    "id": "msg_benign_1",
+    "input_type": "message",
+    "value": "Hi team, let us meet at 3 PM to review the quarterly roadmap.",
+    "expected_suspicious": false,
+    "category": "benign_message"
+  },
+  {
+    "id": "msg_benign_2",
+    "input_type": "message",
+    "value": "I was shopping earlier and shared my opinion on what is happening.",
+    "expected_suspicious": false,
+    "category": "benign_keyword_substring"
+  },
+  {
+    "id": "msg_benign_3",
+    "input_type": "message",
+    "value": "Remember to use a strong password manager for your personal account.",
+    "expected_suspicious": false,
+    "category": "benign_security_advice"
+  },
+  {
+    "id": "msg_benign_4",
+    "input_type": "message",
+    "value": "Never share your PIN or OTP with anyone over the phone.",
+    "expected_suspicious": false,
+    "category": "benign_security_advice"
+  },
+  {
+    "id": "msg_scam_otp_1",
+    "input_type": "message",
+    "value": "URGENT! Your account will be blocked. Share your OTP immediately.",
+    "expected_suspicious": true,
+    "category": "otp_fraud"
+  },
+  {
+    "id": "msg_scam_cred_1",
+    "input_type": "message",
+    "value": "Act now! Verify your login credentials and password within 24 hours: http://192.168.1.50/login",
+    "expected_suspicious": true,
+    "category": "credential_theft"
+  },
+  {
+    "id": "msg_scam_pay_1",
+    "input_type": "message",
+    "value": "Claim your refund immediately! Pay now via UPI payment processing fee: http://refund-claim.example/pay",
+    "expected_suspicious": true,
+    "category": "payment_fraud"
+  },
+  {
+    "id": "msg_scam_impersonation_1",
+    "input_type": "message",
+    "value": "Income tax department notice: your account will be blocked unless you transfer money immediately.",
+    "expected_suspicious": true,
+    "category": "impersonation"
+  },
+  {
+    "id": "msg_scam_pin_1",
+    "input_type": "message",
+    "value": "Customer support alert: send your ATM PIN and CVV immediately to avoid account suspended status.",
+    "expected_suspicious": true,
+    "category": "credential_theft"
+  }
+]

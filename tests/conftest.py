@@ -4,6 +4,14 @@ from fastapi.testclient import TestClient
 
 from backend import database, main
 from backend.rate_limiter import rate_limiter
+from backend.services import urlhaus_service
+
+
+@pytest.fixture(autouse=True)
+def _clear_urlhaus_cache():
+    urlhaus_service.clear_cache()
+    yield
+    urlhaus_service.clear_cache()
 
 
 @pytest.fixture()

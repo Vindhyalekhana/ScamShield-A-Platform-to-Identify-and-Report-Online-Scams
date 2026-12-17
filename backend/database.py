@@ -79,9 +79,17 @@ def initialize_database():
                 reason TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'PENDING'
                     CHECK(status IN ('PENDING', 'CONFIRMED', 'REJECTED')),
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                moderated_at TEXT
             )
         """)
+
+        report_cols = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(scam_reports)").fetchall()
+        }
+        if "moderated_at" not in report_cols:
+            connection.execute("ALTER TABLE scam_reports ADD COLUMN moderated_at TEXT")
 
         connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_reports_type
@@ -320,11 +328,11 @@ def get_reputation(input_type: str, value: str):
 
     with get_connection() as connection:
         rows = connection.execute("""
-            SELECT status, COUNT(*) AS total
+            SELECT status, reason, created_at
             FROM scam_reports
             WHERE input_type = ?
               AND content_hash = ?
-            GROUP BY status
+            ORDER BY id DESC
         """, (input_type, content_hash)).fetchall()
 
     counts = {
@@ -332,9 +340,23 @@ def get_reputation(input_type: str, value: str):
         "CONFIRMED": 0,
         "REJECTED": 0
     }
+    confirmed_reasons = set()
+    pending_reasons = set()
+    last_reported_at = None
 
     for row in rows:
-        counts[row["status"]] = row["total"]
+        status = row["status"]
+        if status in counts:
+            counts[status] += 1
+        reason_key = (row["reason"] or "").strip().lower()
+        if status == "CONFIRMED" and reason_key:
+            confirmed_reasons.add(reason_key)
+        elif status == "PENDING" and reason_key:
+            pending_reasons.add(reason_key)
+
+        created_at = row["created_at"]
+        if created_at and (last_reported_at is None or created_at > last_reported_at):
+            last_reported_at = created_at
 
     if counts["CONFIRMED"] > 0:
         reputation = "COMMUNITY_FLAGGED"
@@ -343,6 +365,51 @@ def get_reputation(input_type: str, value: str):
     else:
         reputation = "NO_REPORTS_FOUND"
 
+    # Compute community evidence-strength heuristic (0-100), not a probability.
+    # Uses distinct reasons so repeated duplicate submissions cannot inflate confidence.
+    recency_bonus = 0
+    if last_reported_at and (confirmed_reasons or pending_reasons):
+        try:
+            last_dt = datetime.fromisoformat(last_reported_at)
+            if last_dt.tzinfo is None:
+                last_dt = last_dt.replace(tzinfo=timezone.utc)
+            age_days = (datetime.now(timezone.utc) - last_dt).total_seconds() / 86400.0
+            if age_days <= 7:
+                recency_bonus = 10
+            elif age_days <= 30:
+                recency_bonus = 5
+        except ValueError:
+            recency_bonus = 0
+
+    confirmed_score = (
+        min(35 + (len(confirmed_reasons) - 1) * 15, 65)
+        if confirmed_reasons
+        else 0
+    )
+    pending_score = (
+        min(10 + (len(pending_reasons) - 1) * 5, 25)
+        if pending_reasons
+        else 0
+    )
+    rejected_penalty = counts["REJECTED"] * 15
+
+    raw_confidence = confirmed_score + pending_score + recency_bonus - rejected_penalty
+    if not rows:
+        confidence_score = 0
+    else:
+        confidence_score = max(0, min(raw_confidence, 100))
+
+    if confidence_score >= 70:
+        confidence_level = "HIGH"
+    elif confidence_score >= 40:
+        confidence_level = "MEDIUM"
+    elif confidence_score > 0:
+        confidence_level = "LOW"
+    else:
+        confidence_level = "NONE"
+
+    distinct_reasons = len(confirmed_reasons | pending_reasons)
+
     return {
         "input_type": input_type,
         "reputation": reputation,
@@ -350,58 +417,71 @@ def get_reputation(input_type: str, value: str):
         "pending_reports": counts["PENDING"],
         "confirmed_reports": counts["CONFIRMED"],
         "rejected_reports": counts["REJECTED"],
+        "confidence_score": confidence_score,
+        "confidence_level": confidence_level,
+        "last_reported_at": last_reported_at,
+        "evidence_breakdown": {
+            "confirmed_reports": counts["CONFIRMED"],
+            "pending_reports": counts["PENDING"],
+            "rejected_reports": counts["REJECTED"],
+            "distinct_active_reasons": distinct_reasons,
+            "recency_bonus": recency_bonus,
+        },
         "disclaimer": (
-            "Community reports are evidence submitted by users. "
-            "They do not independently establish malicious activity."
+            "Community reports and confidence scores reflect user-submitted evidence "
+            "strength, not a statistical probability of malicious activity."
         )
     }
 
 
 def update_report_status(report_id: int, status: str):
-    if status not in {"CONFIRMED", "REJECTED"}:
+    if status not in {"CONFIRMED", "REJECTED", "PENDING"}:
         raise ValueError("Invalid report status.")
 
     audit_timestamp = datetime.now(timezone.utc).isoformat()
+    moderated_at = audit_timestamp if status in {"CONFIRMED", "REJECTED"} else None
 
     with get_connection() as connection:
         connection.execute("BEGIN IMMEDIATE")
         cursor = connection.execute("""
             UPDATE scam_reports
-            SET status = ?
+            SET status = ?,
+                moderated_at = ?
             WHERE id = ?
-        """, (status, report_id))
+        """, (status, moderated_at, report_id))
 
         if cursor.rowcount == 0:
             return None
 
-        prev_row = connection.execute("""
-            SELECT event_hash
-            FROM moderation_audit_log
-            ORDER BY id DESC
-            LIMIT 1
-        """).fetchone()
-        previous_hash = prev_row["event_hash"] if prev_row and prev_row["event_hash"] else GENESIS_HASH
+        if status in {"CONFIRMED", "REJECTED"}:
+            prev_row = connection.execute("""
+                SELECT event_hash
+                FROM moderation_audit_log
+                ORDER BY id DESC
+                LIMIT 1
+            """).fetchone()
+            previous_hash = prev_row["event_hash"] if prev_row and prev_row["event_hash"] else GENESIS_HASH
 
-        audit_cursor = connection.execute("""
-            INSERT INTO moderation_audit_log (
-                report_id, action, created_at, previous_hash, event_hash, anchor_status
+            audit_cursor = connection.execute("""
+                INSERT INTO moderation_audit_log (
+                    report_id, action, created_at, previous_hash, event_hash, anchor_status
+                )
+                VALUES (?, ?, ?, ?, '', 'PENDING')
+            """, (report_id, status, audit_timestamp, previous_hash))
+
+            event_id = audit_cursor.lastrowid
+            event_hash = compute_event_hash(
+                event_id=event_id,
+                report_id=report_id,
+                action=status,
+                timestamp=audit_timestamp,
+                previous_hash=previous_hash,
             )
-            VALUES (?, ?, ?, ?, '', 'PENDING')
-        """, (report_id, status, audit_timestamp, previous_hash))
-
-        event_id = audit_cursor.lastrowid
-        event_hash = compute_event_hash(
-            event_id=event_id,
-            report_id=report_id,
-            action=status,
-            timestamp=audit_timestamp,
-            previous_hash=previous_hash,
-        )
-        connection.execute("""
-            UPDATE moderation_audit_log
-            SET event_hash = ?
-            WHERE id = ?
-        """, (event_hash, event_id))
+            connection.execute("""
+                UPDATE moderation_audit_log
+                SET event_hash = ?
+                WHERE id = ?
+            """, (event_hash, event_id))
 
     return get_report(report_id)
 

@@ -1,4 +1,4 @@
-﻿import ipaddress
+import ipaddress
 import re
 from urllib.parse import urlparse
 
@@ -58,34 +58,40 @@ def analyze_url(value: str) -> dict:
 
     hostname = parsed.hostname.lower()
     indicators = []
+    indicator_breakdown = []
     score = 0
 
+    def add_indicator(desc: str, points: int) -> None:
+        nonlocal score
+        score += points
+        indicators.append(desc)
+        indicator_breakdown.append({
+            "category": "url_indicator",
+            "description": desc,
+            "score_contribution": points,
+            "signal_source": "local_heuristic",
+        })
+
     if parsed.scheme == "http":
-        score += 15
-        indicators.append("Uses unencrypted HTTP.")
+        add_indicator("Uses unencrypted HTTP.", 15)
 
     try:
         ipaddress.ip_address(hostname)
-        score += 25
-        indicators.append("Uses an IP address instead of a domain name.")
+        add_indicator("Uses an IP address instead of a domain name.", 25)
     except ValueError:
         pass
 
     if parsed.username or parsed.password:
-        score += 25
-        indicators.append("Contains embedded credentials in the URL.")
+        add_indicator("Contains embedded credentials in the URL.", 25)
 
     if "xn--" in hostname:
-        score += 20
-        indicators.append("Contains a punycode-encoded domain.")
+        add_indicator("Contains a punycode-encoded domain.", 20)
 
     if hostname in SHORTENERS:
-        score += 20
-        indicators.append("Uses a known URL shortening service.")
+        add_indicator("Uses a known URL shortening service.", 20)
 
     if len(hostname.split(".")) > 4:
-        score += 15
-        indicators.append("Contains an unusually deep subdomain structure.")
+        add_indicator("Contains an unusually deep subdomain structure.", 15)
 
     matched_keywords = [
         keyword for keyword in SUSPICIOUS_KEYWORDS
@@ -94,21 +100,18 @@ def analyze_url(value: str) -> dict:
 
     if matched_keywords:
         keyword_score = min(len(matched_keywords) * 5, 20)
-        score += keyword_score
-        indicators.append(
-            "Contains potentially suspicious URL terms: "
-            + ", ".join(matched_keywords)
+        add_indicator(
+            "Contains potentially suspicious URL terms: " + ", ".join(matched_keywords),
+            keyword_score,
         )
 
     if len(normalized_url) > 100:
-        score += 10
-        indicators.append("Unusually long URL.")
+        add_indicator("Unusually long URL.", 10)
 
     try:
         port = parsed.port
         if port and port not in {80, 443}:
-            score += 10
-            indicators.append("Uses a non-standard port.")
+            add_indicator("Uses a non-standard port.", 10)
     except ValueError:
         return {
             "valid": False,
@@ -135,6 +138,7 @@ def analyze_url(value: str) -> dict:
         "risk_score": score,
         "risk_level": risk_level,
         "indicators": indicators,
+        "indicator_breakdown": indicator_breakdown,
         "message": (
             "Potentially risky URL. Exercise caution."
             if score >= 40
